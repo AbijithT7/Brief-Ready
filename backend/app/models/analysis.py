@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import CheckConstraint, Enum, ForeignKey, Text
@@ -66,6 +67,14 @@ class ExtractedItem(Base):
         if self.edited_description is None:
             return self.original_description
         return self.edited_description
+
+    @property
+    def evidence_status(self) -> Literal["unverified"] | None:
+        if self.status == ItemStatus.unclear and (
+            not self.evidence_quote or self.start_offset is None or self.end_offset is None
+        ):
+            return "unverified"
+        return None
 
 
 class VagueTerm(Base):

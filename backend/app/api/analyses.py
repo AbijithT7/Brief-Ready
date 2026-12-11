@@ -1,0 +1,68 @@
+from collections.abc import Sequence
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy.orm import Session
+
+from ..database import get_session
+from ..models import Analysis, ExtractedItem
+from ..schemas.analysis import (
+    AnalysisDetail,
+    AnalysisRequest,
+    AnalysisResponse,
+    ExtractedItemResponse,
+    ItemUpdate,
+)
+from ..services import analyses
+from ..services.gemini import ExtractionError
+from .errors import ErrorResponse
+
+
+router = APIRouter(responses={422: {"model": ErrorResponse}, 500: {"model": ErrorResponse}})
+_NOT_FOUND = {404: {"model": ErrorResponse}}
+_EXTRACTION_ERRORS = {code: {"model": ErrorResponse} for code in (502, 503, 504)}
+SessionDep = Annotated[Session, Depends(get_session)]
+
+
+# The API contract advertises /analyse. The collection POST is an alias.
+@router.post(
+    "/analyse", response_model=AnalysisResponse, status_code=201, responses=_EXTRACTION_ERRORS
+)
+@router.post(
+    "/analyses", response_model=AnalysisResponse, status_code=201, include_in_schema=False
+)
+def create_analysis(payload: AnalysisRequest, request: Request, session: SessionDep) -> Analysis:
+    """Extract project requirements with Gemini and verify their evidence before saving."""
+    try:
+        return analyses.create_analysis(session, payload, request.app.state.settings)
+    except ExtractionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+
+
+@router.get("/analyses", response_model=list[AnalysisResponse])
+def list_analyses(session: SessionDep) -> Sequence[Analysis]:
+    return analyses.list_analyses(session)
+
+
+@router.get("/analyses/{analysis_id}", response_model=AnalysisDetail, responses=_NOT_FOUND)
+def get_analysis(analysis_id: UUID, session: SessionDep) -> Analysis:
+    analysis = analyses.get_analysis(session, analysis_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail="Analysis not found.")
+    return analysis
+
+
+@router.patch("/items/{item_id}", response_model=ExtractedItemResponse, responses=_NOT_FOUND)
+def update_item(item_id: UUID, patch: ItemUpdate, session: SessionDep) -> ExtractedItem:
+    item = analyses.update_item(session, item_id, patch)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return item
+
+
+@router.delete("/analyses/{analysis_id}", response_class=Response, responses=_NOT_FOUND)
+def delete_analysis(analysis_id: UUID, session: SessionDep) -> Response:
+    if not analyses.delete_analysis(session, analysis_id):
+        raise HTTPException(status_code=404, detail="Analysis not found.")
+    return Response(status_code=200)

@@ -1,7 +1,10 @@
+from collections.abc import Iterator
 from sqlite3 import Connection
 
+from fastapi import Request
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 
@@ -17,3 +20,8 @@ def create_database_engine(database_url: str) -> Engine:
         connection.execute("PRAGMA foreign_keys=ON").close()
 
     return engine
+
+
+def get_session(request: Request) -> Iterator[Session]:
+    with Session(request.app.state.engine, expire_on_commit=False) as session:
+        yield session

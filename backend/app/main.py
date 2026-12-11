@@ -2,9 +2,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api import health
+from .api import analyses, errors, health
 from .config import Settings
 from .database import create_database_engine
 from .models import Base
@@ -24,6 +25,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             engine.dispose()
 
     app = FastAPI(title="BriefReady", lifespan=lifespan)
+    app.state.settings = settings
+    app.add_exception_handler(RequestValidationError, errors.validation_error)
+    app.add_exception_handler(Exception, errors.internal_error)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -31,6 +35,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(health.router, prefix="/api")
+    app.include_router(analyses.router, prefix="/api")
     return app
 
 
