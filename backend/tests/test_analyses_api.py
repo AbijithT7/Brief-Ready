@@ -116,6 +116,32 @@ def test_item_edits_and_review_decisions_preserve_original(client: TestClient, c
     }
 
 
+def test_question_review_status_transitions_persist(client: TestClient, created: dict):
+    question, = created["questions"]
+    path = f"/api/questions/{question['id']}"
+    for status in ("accepted", "rejected", "pending"):
+        expected = {**question, "user_status": status}
+        response = client.patch(path, json={"user_status": status})
+        assert response.status_code == 200
+        assert response.json() == expected
+        detail = client.get(f"/api/analyses/{created['analysis_id']}").json()
+        assert detail["questions"] == [expected]
+        assert detail["items"][0]["user_status"] == "pending"
+
+
+@pytest.mark.parametrize("patch", [
+    {}, {"user_status": None}, {"user_status": "approved"},
+    {"user_status": "accepted", "question": "Overwrite the question"},
+])
+def test_invalid_question_patch_is_rejected_without_changes(
+    client: TestClient, created: dict, patch: dict,
+):
+    question, = created["questions"]
+    assert_error(client.patch(f"/api/questions/{question['id']}", json=patch), 422)
+    detail = client.get(f"/api/analyses/{created['analysis_id']}").json()
+    assert detail["questions"] == [question]
+
+
 def test_delete_removes_only_the_selected_analysis_and_its_children(
     client: TestClient, created: dict
 ):
@@ -173,7 +199,7 @@ def test_invalid_item_patch_is_rejected_without_changes(
 
 
 @pytest.mark.parametrize(("method", "collection"), [
-    ("GET", "analyses"), ("DELETE", "analyses"), ("PATCH", "items"),
+    ("GET", "analyses"), ("DELETE", "analyses"), ("PATCH", "items"), ("PATCH", "questions"),
 ])
 @pytest.mark.parametrize(("record_id", "code"), [
     ("invalid-uuid", 422),

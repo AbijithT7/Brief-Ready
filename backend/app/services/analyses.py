@@ -5,8 +5,8 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from ..config import Settings
-from ..models import Analysis, ExtractedItem
-from ..schemas.analysis import AnalysisRequest, ItemUpdate
+from ..models import Analysis, ClarificationQuestion, ExtractedItem
+from ..schemas.analysis import AnalysisRequest, ItemUpdate, QuestionUpdate
 from .extraction import build_analysis
 from .gemini import extract_requirements
 
@@ -46,6 +46,19 @@ def update_item(session: Session, item_id: UUID, patch: ItemUpdate) -> Extracted
         .where(ExtractedItem.id == item_id)
         .values(**changes)
         .returning(ExtractedItem)
+    )
+    with session.begin():
+        return session.scalar(statement)
+
+
+def update_question(
+    session: Session, question_id: UUID, patch: QuestionUpdate,
+) -> ClarificationQuestion | None:
+    statement = (
+        update(ClarificationQuestion)
+        .where(ClarificationQuestion.id == question_id)
+        .values(user_status=patch.user_status)
+        .returning(ClarificationQuestion)
     )
     with session.begin():
         return session.scalar(statement)

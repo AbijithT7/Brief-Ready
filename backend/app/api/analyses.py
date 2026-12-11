@@ -6,16 +6,19 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
 from ..database import get_session
-from ..models import Analysis, ExtractedItem
+from ..models import Analysis, ClarificationQuestion, ExtractedItem
 from ..schemas.analysis import (
     AnalysisDetail,
     AnalysisRequest,
     AnalysisResponse,
+    ClarificationQuestionResponse,
     ExtractedItemResponse,
     ItemUpdate,
+    QuestionUpdate,
 )
 from ..services import analyses
 from ..services.gemini import ExtractionError
+from ..services.markdown import render_markdown
 from .errors import ErrorResponse
 
 
@@ -53,12 +56,37 @@ def get_analysis(analysis_id: UUID, session: SessionDep) -> Analysis:
     return analysis
 
 
+@router.get(
+    "/analyses/{analysis_id}/export",
+    response_class=Response,
+    responses={**_NOT_FOUND, 200: {"content": {"text/markdown": {"schema": {"type": "string"}}}}},
+)
+def export_analysis(analysis_id: UUID, session: SessionDep) -> Response:
+    analysis = analyses.get_analysis(session, analysis_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail="Analysis not found.")
+    markdown = render_markdown(AnalysisResponse.model_validate(analysis))
+    return Response(content=markdown, media_type="text/markdown")
+
+
 @router.patch("/items/{item_id}", response_model=ExtractedItemResponse, responses=_NOT_FOUND)
 def update_item(item_id: UUID, patch: ItemUpdate, session: SessionDep) -> ExtractedItem:
     item = analyses.update_item(session, item_id, patch)
     if item is None:
         raise HTTPException(status_code=404, detail="Item not found.")
     return item
+
+
+@router.patch(
+    "/questions/{question_id}", response_model=ClarificationQuestionResponse, responses=_NOT_FOUND
+)
+def update_question(
+    question_id: UUID, patch: QuestionUpdate, session: SessionDep,
+) -> ClarificationQuestion:
+    question = analyses.update_question(session, question_id, patch)
+    if question is None:
+        raise HTTPException(status_code=404, detail="Question not found.")
+    return question
 
 
 @router.delete("/analyses/{analysis_id}", response_class=Response, responses=_NOT_FOUND)

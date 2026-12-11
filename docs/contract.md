@@ -125,7 +125,11 @@ Allowed values:
 
 ### GET `/api/analyses/{analysis_id}/export`
 
-Returns the editable project brief in Markdown format.
+Returns the editable brief as UTF-8 `text/markdown`. Items use their current descriptions
+and are grouped by AI classification. Each item and clarification question includes its
+user review status, including pending and rejected decisions. Available evidence appears
+as blockquotes, and questions are ordered from P1 to P4. The suggested items section
+appears when the analysis contains suggestions. An unknown analysis ID returns 404.
 
 ## 8. Delete an Analysis
 

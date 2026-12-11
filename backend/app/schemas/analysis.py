@@ -39,6 +39,12 @@ class ItemUpdate(BaseModel):
         return self
 
 
+class QuestionUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_status: UserStatus
+
+
 class ORMResponse(BaseModel):
     # Read fields directly from SQLAlchemy rows and their relationships.
     model_config = ConfigDict(from_attributes=True)
