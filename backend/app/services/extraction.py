@@ -66,6 +66,30 @@ _SUGGESTION_STOP_WORDS = {
     "implement", "include", "offer", "provide", "support", "use", "enable", "integrate",
     "introduce", "allow",
 }
+_EXCLUSION = re.compile(
+    r"\b(?:do not|don['’]t|never|avoid|exclude|skip|omit|leave out|without|no)\s+"
+    r"(?:(?:include|add|build|create|develop|implement|use|provide|support|offer|need|want)\s+)?"
+    r"(?:for\s+)?(?P<term>[^.!?;,\r\n]+)",
+    re.I,
+)
+_EXCLUSION_SUFFIX = re.compile(
+    r"(?P<term>[^.!?;,\r\n]+?)\s+(?:is|are|should be)?\s*"
+    r"(?:out of scope|not in scope|excluded|not required|not wanted|not needed)\b",
+    re.I,
+)
+_EXCLUSION_FILLER = {
+    "add", "build", "create", "develop", "implement", "include", "need", "offer",
+    "provide", "support", "use", "want", "any", "to",
+}
+_REVISION_CUE = re.compile(
+    r"\b(?:actually|instead|rather than|no longer|not anymore|scratch that|"
+    r"replace|replaced|switch to|switched to|change to|changed to)\b",
+    re.I,
+)
+_REVISION_FILLER = {
+    "actually", "instead", "rather", "than", "longer", "anymore", "scratch",
+    "replace", "replaced", "switch", "switched", "change", "changed", "from", "to",
+}
 _WORD_EQUIVALENTS = {
     "preserve": "keep", "retain": "keep", "maintain": "keep",
     "create": "add", "build": "add", "implement": "add", "include": "add",
@@ -115,6 +139,43 @@ def _answers_named_field(quote: str) -> bool:
 def _content_words(text: str) -> set[str]:
     words = _text_key(_SUGGESTION_LEAD.sub("", text)).split()
     return {_WORD_EQUIVALENTS.get(word, word) for word in words} - _SUGGESTION_STOP_WORDS
+
+
+def _excluded_terms(source: EvidenceIndex) -> list[set[str]]:
+    exclusions = []
+    for pattern in (_EXCLUSION, _EXCLUSION_SUFFIX):
+        for match in pattern.finditer(source.source):
+            evidence = Evidence(match.group(), match.start(), match.end())
+            if source.is_directive(evidence):
+                continue
+            for term in re.split(r"\b(?:and|or)\b", match["term"], flags=re.I):
+                words = _content_words(term) - _EXCLUSION_FILLER
+                if words:
+                    exclusions.append(words)
+    return exclusions
+
+
+def _superseded_records(
+    records: list[DraftItem], anchors: list[Evidence | None], source: EvidenceIndex,
+) -> set[int]:
+    superseded = set()
+    for later_index, later_anchor in enumerate(anchors):
+        if later_anchor is None:
+            continue
+        statement = source.statement_context(later_anchor)
+        if (records[later_index].status != "confirmed"
+                or _has_open_language(statement.quote)
+                or not _REVISION_CUE.search(statement.quote)):
+            continue
+        later_words = _content_words(later_anchor.quote) - _REVISION_FILLER
+        for earlier_index, earlier_anchor in enumerate(anchors):
+            if (earlier_anchor is None or earlier_anchor.start >= later_anchor.start
+                    or records[earlier_index].category != records[later_index].category):
+                continue
+            earlier_words = _content_words(earlier_anchor.quote) - _REVISION_FILLER
+            if earlier_words & later_words:
+                superseded.add(earlier_index)
+    return superseded
 
 
 def _reconcile_gaps(items: list[ExtractedItem | None]) -> None:
@@ -432,11 +493,15 @@ def _conflicts(
 def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysis:
     source = EvidenceIndex(request.source_text)
     anchors = [source.find_claim(item.evidence_quote) for item in draft.items]
+    superseded = _superseded_records(draft.items, anchors, source)
     conflicts = _conflicts(draft.items, anchors, source)
     item_groups: list[list[ExtractedItem | None]] = []
     saved_spans: dict[tuple[str, Evidence], ExtractedItem] = {}
     conflict_groups = {}
-    for record, anchor in zip(draft.items, anchors, strict=True):
+    for index, (record, anchor) in enumerate(zip(draft.items, anchors, strict=True)):
+        if index in superseded:
+            item_groups.append([])
+            continue
         context = source.claim_context(anchor) if anchor else None
         group = conflicts.get((record.category, anchor)) if anchor else None
         verified = _verified_items(record, context, bool(group), source)
@@ -471,15 +536,21 @@ def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysi
     add_scope_gaps(source, review_items, candidates)
 
     suggestions = []
-    stated = {_text_key(item.description) for item in draft.items if item.description}
+    stated = {
+        _text_key(item.description)
+        for index, item in enumerate(draft.items)
+        if index not in superseded and item.description
+    }
     stated_words = [_content_words(item.description) for item in review_items]
     source_words = _content_words(source.source)
+    exclusions = _excluded_terms(source)
     for suggestion in draft.suggestions:
         key = _text_key(suggestion.description)
         proposal = key.removeprefix("consider ").removeprefix("optionally ")
         proposal_words = _content_words(proposal)
         temporal = suggestion.category in {"deadline", "timeline"}
         if (key in stated or proposal in stated or (proposal_words and proposal_words <= source_words)
+                or any(excluded <= proposal_words for excluded in exclusions)
                 or any(proposal_words and proposal_words <= words for words in stated_words)):
             continue
         if _unsupported_year(suggestion.description, source.source, temporal=temporal):

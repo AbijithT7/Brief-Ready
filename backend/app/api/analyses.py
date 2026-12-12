@@ -19,6 +19,7 @@ from ..schemas.analysis import (
 from ..services import analyses
 from ..services.markdown import render_markdown
 from ..services.providers import ExtractionError, validate_conversation
+from ..services.rate_limit import client_identifier
 from .errors import ErrorResponse
 
 
@@ -50,7 +51,7 @@ def create_analysis(payload: AnalysisRequest, request: Request, session: Session
     except ExtractionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
 
-    client_id = request.client.host if request.client else "unknown"
+    client_id = client_identifier(request)
     retry_after = request.app.state.analysis_rate_limiter.retry_after(client_id)
     if retry_after is not None:
         raise HTTPException(

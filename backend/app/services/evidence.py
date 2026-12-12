@@ -198,6 +198,15 @@ class EvidenceIndex:
             return Evidence(self.source[start:end], start, end)
         return evidence
 
+    def statement_context(self, evidence: Evidence) -> Evidence:
+        """Return the complete sentence or clause containing a source span."""
+        ends = self._statement_ends
+        previous = bisect_right(ends, evidence.start)
+        following = bisect_left(ends, evidence.end)
+        start = ends[previous - 1] if previous else 0
+        end = ends[following] if following < len(ends) else len(self.source)
+        return Evidence(self.source[start:end], start, end)
+
     def statements(self, evidence: Evidence) -> list[Evidence]:
         """Split a verified span at sentence boundaries without changing source offsets."""
         text = self.source[evidence.start:evidence.end]

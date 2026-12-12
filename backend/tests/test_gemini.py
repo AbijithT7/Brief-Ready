@@ -813,3 +813,44 @@ def test_suggestions_do_not_duplicate_client_stated_content(client, gemini_http)
     ]
     suggestion = data["items"][-1]
     assert suggestion["evidence_quote"] is suggestion["start_offset"] is suggestion["end_offset"] is None
+
+
+def test_suggestions_do_not_contradict_explicit_client_exclusions(client, gemini_http):
+    exclusion = "Do not build a mobile app."
+    website = "Build a responsive website."
+    source = f"{exclusion} {website}"
+    reply_with(gemini_http, gemini_response(result(
+        items=[
+            item(exclusion, exclusion, category="constraint"),
+            item(website, website, category="deliverable"),
+        ],
+        suggestions=[
+            {"category": "feature", "description": "Offer a mobile app with push notifications."},
+            {"category": "feature", "description": "Add a saved-search feature."},
+        ],
+    )))
+
+    data = submit(client, source).json()
+
+    assert [row["description"] for row in data["items"] if row["status"] == "suggested"] == [
+        "Add a saved-search feature."
+    ]
+
+
+def test_later_explicit_revision_removes_superseded_requirement(client, gemini_http):
+    earlier = "Use the red logo."
+    later = "Actually, use the blue logo instead."
+    source = f"{earlier} {later}"
+    reply_with(gemini_http, gemini_response(result(items=[
+        item(earlier, earlier, category="constraint"),
+        item(later, later, category="constraint"),
+    ])))
+
+    data = submit(client, source).json()
+
+    assert [(row["description"], row["status"]) for row in data["items"]] == [
+        (later, "confirmed")
+    ]
+    for row in data["items"]:
+        if row["evidence_quote"]:
+            assert source[row["start_offset"]:row["end_offset"]] == row["evidence_quote"]

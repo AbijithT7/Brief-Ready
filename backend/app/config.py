@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     max_conversation_length: int = Field(default=100_000, gt=0)
     analysis_rate_limit: int = Field(default=10, gt=0)
     analysis_rate_window_seconds: int = Field(default=60, gt=0)
+    render: bool = False
     cors_origins: list[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",

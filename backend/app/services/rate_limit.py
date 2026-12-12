@@ -1,7 +1,32 @@
 from collections import deque
+from ipaddress import ip_address
 from math import ceil
 from threading import Lock
 from time import monotonic
+
+from fastapi import Request
+
+
+def client_identifier(request: Request) -> str:
+    client = request.client
+    peer = client.host if client else "unknown"
+    if not request.app.state.settings.render:
+        return peer
+
+    try:
+        if not ip_address(peer).is_private:
+            return peer
+    except ValueError:
+        return peer
+
+    forwarded = request.headers.getlist("x-forwarded-for")
+    if not forwarded:
+        return peer
+    last_hop = ",".join(forwarded).rsplit(",", 1)[-1].strip()
+    try:
+        return str(ip_address(last_hop))
+    except ValueError:
+        return peer
 
 
 class AnalysisRateLimiter:
