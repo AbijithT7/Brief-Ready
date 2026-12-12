@@ -86,7 +86,11 @@ vague terms and clarification questions.
 
 ### GET `/api/analyses`
 
-Returns a list of previously created analyses.
+Returns a list of previously created analyses ordered by project name, then analysis ID.
+Use `limit` (default 50, range 1–100) and `offset` (default 0, range 0–100000)
+to retrieve successive pages. The response remains a JSON array. Clients must request
+additional pages to display more than 50 records. Offset pagination is not a snapshot;
+concurrent inserts or deletions can shift later pages.
 
 ## 5. Update an Item
 
@@ -171,6 +175,7 @@ Common HTTP status codes:
 - 201: Resource created
 - 400: Invalid request
 - 404: Resource not found
+- 413: Request body exceeds the configured byte limit
 - 422: Validation error
 - 500: Internal server error
 - 502: Gemini failed or returned an invalid, blocked, or incomplete extraction
@@ -178,3 +183,16 @@ Common HTTP status codes:
 - 504: Gemini extraction timed out
 
 Extraction failures use the same string `detail` error format and do not create an analysis.
+
+## Operational limits and readiness
+
+Project names accept at most 200 characters; edited item descriptions accept at most
+10000 characters. Conversation length retains the configurable `MAX_CONVERSATION_LENGTH`
+limit (default 100000 characters). `MAX_REQUEST_BYTES` defaults to 1048576 bytes and
+limits the complete request body before JSON parsing, including chunked uploads.
+When raising conversation limits, also allow enough request bytes for JSON escaping.
+
+`GET /api/health` is the process liveness check. `GET /api/ready` checks database
+connectivity and returns `{"status":"ok"}` or 503 with
+`{"detail":"Database is unavailable."}`. It does not check provider credentials,
+provider availability, or schema migrations.

@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     adaption_model: str = "deepseek-v4-flash"
     adaption_timeout_seconds: int = Field(default=45, gt=0)
     max_conversation_length: int = Field(default=100_000, gt=0)
+    max_request_bytes: int = Field(default=1_048_576, gt=0)
     analysis_rate_limit: int = Field(default=10, gt=0)
     analysis_rate_window_seconds: int = Field(default=60, gt=0)
     render: bool = False

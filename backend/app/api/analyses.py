@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from ..database import get_session
@@ -45,7 +45,7 @@ SessionDep = Annotated[Session, Depends(get_session)]
     responses={**_EXTRACTION_ERRORS, **_RATE_LIMITED},
 )
 def create_analysis(payload: AnalysisRequest, request: Request, session: SessionDep) -> Analysis:
-    """Extract project requirements with Gemini and verify their evidence before saving."""
+    """Extract project requirements and verify their evidence before saving."""
     try:
         validate_conversation(payload.source_text, request.app.state.settings)
     except ExtractionError as exc:
@@ -66,8 +66,12 @@ def create_analysis(payload: AnalysisRequest, request: Request, session: Session
 
 
 @router.get("/analyses", response_model=list[AnalysisResponse])
-def list_analyses(session: SessionDep) -> Sequence[Analysis]:
-    return analyses.list_analyses(session)
+def list_analyses(
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+) -> Sequence[Analysis]:
+    return analyses.list_analyses(session, limit=limit, offset=offset)
 
 
 @router.get("/analyses/{analysis_id}", response_model=AnalysisDetail, responses=_NOT_FOUND)

@@ -22,14 +22,14 @@ class AnalysisRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source_text: NonBlankText
-    project_name: NonBlankText
+    project_name: Annotated[NonBlankText, Field(max_length=200)]
 
 
 class ItemUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"minProperties": 1})
 
     # Either field can be omitted. Explicit JSON null is invalid for both.
-    description: NonBlankText | MISSING = MISSING
+    description: Annotated[NonBlankText, Field(max_length=10_000)] | MISSING = MISSING
     user_status: UserStatus | MISSING = MISSING
 
     @model_validator(mode="after")

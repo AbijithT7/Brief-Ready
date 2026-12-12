@@ -27,8 +27,11 @@ def create_analysis(session: Session, request: AnalysisRequest, settings: Settin
     return analysis
 
 
-def list_analyses(session: Session) -> Sequence[Analysis]:
-    query = _analysis_query.order_by(Analysis.project_name, Analysis.analysis_id)
+def list_analyses(session: Session, *, limit: int = 50, offset: int = 0) -> Sequence[Analysis]:
+    query = (
+        _analysis_query.order_by(Analysis.project_name, Analysis.analysis_id)
+        .limit(limit).offset(offset)
+    )
     return session.scalars(query).all()
 
 
