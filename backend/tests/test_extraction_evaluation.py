@@ -207,3 +207,69 @@ def test_short_messy_message(evaluate):
 def test_acknowledgment_has_no_project_gaps(evaluate):
     data = evaluate("ok thx!", result())
     assert data["items"] == data["vague_terms"] == data["questions"] == []
+
+
+def test_directory_migration_conversation(evaluate):
+    source = (
+        "Ava (client): Move our partner directory from our CSV to the new site. Every listing needs "
+        "a manual proofread. Please quote a fixed price for the move.\n"
+        "Lee (designer): Should I price member accounts as well?\n"
+        "Ava: No member accounts in this project. Our project budget is £4,000. "
+        "Keep the current logo, but we’d prefer a navy header. Ideally we'd go live on 18 June."
+    )
+    data = evaluate(source, result(
+        items=[
+            item("Move the partner directory", "Move our partner directory from our CSV to the new site.",
+                 category="deliverable"),
+            item("Proofread the listings", "Every listing needs a manual proofread."),
+            item("Project budget", "Our project budget is £4,000.", category="budget"),
+            item("Keep logo", "Keep the current logo", category="constraint"),
+            # These fragments are real, but omit the client's qualifiers.
+            item("Use navy", "a navy header", category="requirement", questions=[
+                question("Could you clarify?", "header colour", "optional"),
+            ]),
+            item("Launch on 18 June", "go live on 18 June", category="deadline"),
+            item("No member accounts", "No member accounts in this project.", category="constraint"),
+            item("Project budget", status="missing", category="budget"),
+            item("Implement member accounts", status="missing", category="feature"),
+        ],
+    ))
+    assert mentions(data, "CSV", status="confirmed") and mentions(data, "current logo", status="confirmed")
+    assert mentions(data, "£4,000", status="confirmed")
+    assert not any(row["status"] == "missing" and row["category"] == "budget" for row in data["items"])
+    for phrase, qualifier in [("navy", "prefer"), ("18 June", "ideally")]:
+        open_items = mentions(data, phrase, status="unclear")
+        assert open_items and any(qualifier in row["evidence_quote"].casefold() for row in open_items)
+        assert not mentions(data, phrase, status="confirmed")
+        ids = {row["id"] for row in open_items}
+        assert any(q["related_item_id"] in ids and "clarify?" not in q["question"].lower()
+                   for q in data["questions"])
+    missing = [row for row in data["items"] if row["status"] == "missing"]
+    volumes = {row["id"] for row in missing
+               if re.search(r"volume|quantity|number|count|how many|size", row["description"], re.I)}
+    assert any(q["related_item_id"] in volumes and q["priority"] == "P1"
+               and re.search(r"listings?|entries|records?|directory", q["question"], re.I)
+               for q in data["questions"]), (missing, data["questions"])
+    assert not any("member account" in row["description"].lower() for row in missing)
+    assert mentions(data, "No member accounts", status="confirmed")
+
+
+def test_checkout_copy_conversation_resolves_earlier_preference(evaluate):
+    choice = "Change only the existing checkout button label from 'Buy' to 'Place order'."
+    limits = "Keep its current styling and behaviour."
+    source = (
+        "Mia (client): I was leaning toward 'Continue' for the button.\n"
+        "Jon (designer): Shall we revisit the whole checkout layout too?\n"
+        f"Mia: No redesign. Final decision for this edit. {choice} {limits}\n"
+        "Jon: Anything else for this ticket?\nMia: That's the entire change. You can go ahead."
+    )
+    data = evaluate(source, result(items=[
+        item(choice, choice, category="requirement"),
+        item(limits, limits, category="constraint"),
+        item("No redesign", "No redesign.", category="constraint"),
+    ]))
+    assert mentions(data, "Place order", status="confirmed")
+    assert not mentions(data, "Continue", status="confirmed")
+    assert not any(row["status"] == "missing" for row in data["items"]), data["items"]
+    assert not any(re.search(r"Continue|button (?:label|text)|redesign", q["question"], re.I)
+                   for q in data["questions"])

@@ -17,8 +17,8 @@ from ..schemas.analysis import (
     QuestionUpdate,
 )
 from ..services import analyses
-from ..services.gemini import ExtractionError
 from ..services.markdown import render_markdown
+from ..services.providers import ExtractionError
 from .errors import ErrorResponse
 
 

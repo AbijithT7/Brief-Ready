@@ -43,6 +43,17 @@ class ExtractedItem(Base):
             "AND start_offset IS NOT NULL AND end_offset IS NOT NULL)",
             name="confirmed_item_has_evidence",
         ),
+        CheckConstraint(
+            "(evidence_quote IS NULL AND start_offset IS NULL AND end_offset IS NULL) OR "
+            "(evidence_quote IS NOT NULL AND length(trim(evidence_quote)) > 0 "
+            "AND start_offset IS NOT NULL AND end_offset IS NOT NULL)",
+            name="item_evidence_fields_together",
+        ),
+        CheckConstraint(
+            "status NOT IN ('missing', 'suggested') OR "
+            "(evidence_quote IS NULL AND start_offset IS NULL AND end_offset IS NULL)",
+            name="inferred_item_has_no_evidence",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)

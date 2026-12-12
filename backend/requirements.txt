@@ -5,6 +5,7 @@ SQLAlchemy==2.0.59
 uvicorn==0.56.0
 google-genai==3.9.0
 httpx2==2.18.1
+adaption==0.21.0
 
 # Test dependencies
 pytest==9.2.0

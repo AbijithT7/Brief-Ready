@@ -21,6 +21,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 @pytest.fixture
 def gemini_http(monkeypatch: pytest.MonkeyPatch) -> Mock:
     # Exercise the real SDK, replacing its network transport before opening the app.
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "offline-test-only")
     monkeypatch.setenv("GEMINI_MODEL", "offline-model")
     monkeypatch.setenv("GOOGLE_GENAI_HTTP_CLIENT", "httpx2")

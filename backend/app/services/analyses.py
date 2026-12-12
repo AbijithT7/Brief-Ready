@@ -8,7 +8,7 @@ from ..config import Settings
 from ..models import Analysis, ClarificationQuestion, ExtractedItem
 from ..schemas.analysis import AnalysisRequest, ItemUpdate, QuestionUpdate
 from .extraction import build_analysis
-from .gemini import extract_requirements
+from .providers import extract_requirements
 
 
 _analysis_query = select(Analysis).options(

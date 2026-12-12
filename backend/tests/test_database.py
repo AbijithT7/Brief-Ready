@@ -114,3 +114,15 @@ def test_confirmed_item_requires_evidence_but_missing_item_can_have_none(client:
         item.status = ItemStatus.confirmed
         with pytest.raises(IntegrityError, match="confirmed_item_has_evidence"):
             session.commit()
+
+
+@pytest.mark.parametrize("status", [ItemStatus.missing, ItemStatus.suggested])
+def test_inferred_statuses_cannot_carry_source_evidence(client: TestClient, status: ItemStatus):
+    item = ExtractedItem(
+        original_description="Inferred item", category="requirement", status=status,
+        evidence_quote="Build a page", start_offset=0, end_offset=12,
+    )
+    with Session(client.app.state.engine) as session:
+        session.add(Analysis(project_name="Website", source_text="Build a page", items=[item]))
+        with pytest.raises(IntegrityError, match="inferred_item_has_no_evidence"):
+            session.commit()

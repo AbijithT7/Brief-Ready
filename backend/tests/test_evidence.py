@@ -35,6 +35,8 @@ def test_evidence_requires_a_complete_matching_source_span(source, quote):
     ("Pilot: 3–5 seats.", "3", "Pilot: 3–5 seats."),
     ("Buy 25 copies. Buy 2 copies.", "2", "Buy 2 copies."),
     ("One pilot. Ship the update if legal signs off.", "Ship the update", "Ship the update if legal signs off."),
+    ("If we get approval, we can ship in June.", "ship in June", "If we get approval, we can ship in June."),
+    ("If they sign and we get funding, we can ship.", "we can ship", "If they sign and we get funding, we can ship."),
 ])
 def test_claim_preserves_qualifiers_and_complete_values(source, fragment, complete):
     index = EvidenceIndex(source)
@@ -51,3 +53,16 @@ def test_claim_preserves_qualifiers_and_complete_values(source, fragment, comple
 ])
 def test_claim_rejects_clipped_numbers_words_and_empty_assertions(source, fragment):
     assert EvidenceIndex(source).find_claim(fragment) is None
+
+
+@pytest.mark.parametrize(("source", "quote", "original"), [
+    ("Use \u201csmart\u201d quotes and 3\u20135 screens.", 'Use "smart" quotes and 3-5 screens.',
+     "Use \u201csmart\u201d quotes and 3\u20135 screens."),
+    ("We\u2019d ship it on Friday.", "We'd ship it on Friday.", "We\u2019d ship it on Friday."),
+    ("Keep it co\u2011operable.", "co-operable", "co\u2011operable"),
+])
+def test_offsets_match_equivalent_typographic_punctuation(source, quote, original):
+    match = EvidenceIndex(source).find(quote)
+    assert match is not None
+    assert match.quote == source[match.start:match.end] == original
+    assert match.start == source.index(original)
