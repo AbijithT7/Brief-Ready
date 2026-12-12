@@ -18,25 +18,46 @@ from ..schemas.analysis import (
 )
 from ..services import analyses
 from ..services.markdown import render_markdown
-from ..services.providers import ExtractionError
+from ..services.providers import ExtractionError, validate_conversation
 from .errors import ErrorResponse
 
 
 router = APIRouter(responses={422: {"model": ErrorResponse}, 500: {"model": ErrorResponse}})
 _NOT_FOUND = {404: {"model": ErrorResponse}}
 _EXTRACTION_ERRORS = {code: {"model": ErrorResponse} for code in (502, 503, 504)}
+_RATE_LIMITED = {429: {"model": ErrorResponse}}
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
 # The API contract advertises /analyse. The collection POST is an alias.
 @router.post(
-    "/analyse", response_model=AnalysisResponse, status_code=201, responses=_EXTRACTION_ERRORS
+    "/analyse",
+    response_model=AnalysisResponse,
+    status_code=201,
+    responses={**_EXTRACTION_ERRORS, **_RATE_LIMITED},
 )
 @router.post(
-    "/analyses", response_model=AnalysisResponse, status_code=201, include_in_schema=False
+    "/analyses",
+    response_model=AnalysisResponse,
+    status_code=201,
+    include_in_schema=False,
+    responses={**_EXTRACTION_ERRORS, **_RATE_LIMITED},
 )
 def create_analysis(payload: AnalysisRequest, request: Request, session: SessionDep) -> Analysis:
     """Extract project requirements with Gemini and verify their evidence before saving."""
+    try:
+        validate_conversation(payload.source_text, request.app.state.settings)
+    except ExtractionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+
+    client_id = request.client.host if request.client else "unknown"
+    retry_after = request.app.state.analysis_rate_limiter.retry_after(client_id)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="Analysis rate limit exceeded. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
     try:
         return analyses.create_analysis(session, payload, request.app.state.settings)
     except ExtractionError as exc:

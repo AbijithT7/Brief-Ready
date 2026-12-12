@@ -9,6 +9,7 @@ from .api import analyses, errors, health
 from .config import Settings
 from .database import create_database_engine
 from .models import Base
+from .services.rate_limit import AnalysisRateLimiter
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -26,6 +27,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="BriefReady", lifespan=lifespan)
     app.state.settings = settings
+    app.state.analysis_rate_limiter = AnalysisRateLimiter(
+        settings.analysis_rate_limit, settings.analysis_rate_window_seconds
+    )
     app.add_exception_handler(RequestValidationError, errors.validation_error)
     app.add_exception_handler(Exception, errors.internal_error)
     app.add_middleware(

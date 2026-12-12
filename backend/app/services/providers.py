@@ -12,6 +12,17 @@ class ExtractionError(Exception):
         self.status_code = status_code
 
 
+def validate_conversation(source: str, settings: Settings) -> None:
+    if not source.strip():
+        raise ExtractionError(422, "Conversation cannot be empty or whitespace-only.")
+    if len(source) > settings.max_conversation_length:
+        raise ExtractionError(
+            422,
+            "Conversation exceeds the maximum length of "
+            f"{settings.max_conversation_length} characters.",
+        )
+
+
 def extract_requirements(source: str, settings: Settings) -> GeminiExtraction:
     """Dispatch requirement extraction to the configured AI provider."""
     raw_provider = settings.extraction_provider

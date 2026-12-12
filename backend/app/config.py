@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     adaption_api_key: SecretStr | None = Field(default=None, repr=False)
     adaption_model: str = "deepseek-v4-flash"
     adaption_timeout_seconds: int = Field(default=45, gt=0)
+    max_conversation_length: int = Field(default=100_000, gt=0)
+    analysis_rate_limit: int = Field(default=10, gt=0)
+    analysis_rate_window_seconds: int = Field(default=60, gt=0)
     cors_origins: list[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",

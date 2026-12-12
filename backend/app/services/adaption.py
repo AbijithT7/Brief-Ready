@@ -14,7 +14,7 @@ from adaption.types.response import Response
 from ..config import Settings
 from ..schemas.extraction import GeminiExtraction
 from .prompts import build_extraction_input, build_json_only_instructions
-from .providers import ExtractionError
+from .providers import ExtractionError, validate_conversation
 
 
 _JSON_FENCE = re.compile(r"^\s*```(?:json\b)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
@@ -45,6 +45,7 @@ def _read_extraction(response: Response) -> GeminiExtraction:
 
 def extract_requirements(source: str, settings: Settings) -> GeminiExtraction:
     """Extract structured project requirements via the Adaption Responses API."""
+    validate_conversation(source, settings)
     key = settings.adaption_api_key
     model = settings.adaption_model.strip()
     if not key or not key.get_secret_value().strip() or not model:

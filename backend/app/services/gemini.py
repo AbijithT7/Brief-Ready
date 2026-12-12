@@ -7,7 +7,7 @@ from google.genai import errors, types
 from ..config import Settings
 from ..schemas.extraction import GeminiExtraction
 from .prompts import SYSTEM_INSTRUCTION, build_extraction_input
-from .providers import ExtractionError
+from .providers import ExtractionError, validate_conversation
 
 
 def _read_extraction(response: types.GenerateContentResponse) -> GeminiExtraction:
@@ -23,6 +23,7 @@ def _read_extraction(response: types.GenerateContentResponse) -> GeminiExtractio
 
 
 def extract_requirements(source: str, settings: Settings) -> GeminiExtraction:
+    validate_conversation(source, settings)
     key = settings.gemini_api_key
     model = settings.gemini_model.strip()
     if not key or not key.get_secret_value().strip() or not model:
