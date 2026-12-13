@@ -3,13 +3,42 @@ import os
 import struct
 from pathlib import Path
 
+ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets"
+
+
+def _load_ttf(path: str | Path) -> "TrueType | None":
+    if path and Path(path).is_file():
+        return TrueType(Path(path).read_bytes())
+    return None
+
 
 def load_font():
-    paths = [os.environ.get('BRIEFREADY_PDF_FONT', ''), 'C:/Windows/Fonts/arial.ttf',
-             '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf']
+    paths = [
+        os.environ.get("BRIEFREADY_PDF_FONT", ""),
+        ASSETS_DIR / "DejaVuSans.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    ]
     for path in paths:
-        if path and Path(path).is_file():
-            return TrueType(Path(path).read_bytes())
+        loaded = _load_ttf(path)
+        if loaded is not None:
+            return loaded
+    return None
+
+
+def load_bold_font():
+    paths = [
+        os.environ.get("BRIEFREADY_PDF_BOLD_FONT", ""),
+        ASSETS_DIR / "DejaVuSans-Bold.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+    ]
+    for path in paths:
+        loaded = _load_ttf(path)
+        if loaded is not None:
+            return loaded
     return None
 
 
@@ -54,7 +83,7 @@ class TrueType:
     def width(self, char):
         glyph = min(self.glyph(ord(char)), self.metrics-1)
         return self.u16(self.tables['hmtx']+glyph*4)*1000/self.units
-    def pdf_objects(self, chars, first):
+    def pdf_objects(self, chars, first, name="BriefReadySans"):
         import zlib
         codes = {char:i+1 for i,char in enumerate(sorted(chars))}
         def stream(data):
@@ -66,10 +95,10 @@ class TrueType:
         chunks=[]
         for i in range(0,len(mappings),100):
             chunk=mappings[i:i+100]; chunks.append(f'{len(chunk)} beginbfchar\n'+ '\n'.join(chunk)+'\nendbfchar')
-        cmap=('/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /BriefReadyUnicode def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n'+'\n'.join(chunks)+'\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend').encode()
+        cmap=('/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /'+name+'Unicode def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n'+'\n'.join(chunks)+'\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend').encode()
         objects=[
-            f'<< /Type /Font /Subtype /Type0 /BaseFont /BriefReadySans /Encoding /Identity-H /DescendantFonts [{first+1} 0 R] /ToUnicode {first+5} 0 R >>'.encode(),
-            f'<< /Type /Font /Subtype /CIDFontType2 /BaseFont /BriefReadySans /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {first+2} 0 R /W [1 [{widths}]] /CIDToGIDMap {first+4} 0 R >>'.encode(),
-            f'<< /Type /FontDescriptor /FontName /BriefReadySans /Flags 32 /FontBBox [-1100 -500 2200 1500] /ItalicAngle 0 /Ascent 1000 /Descent -250 /CapHeight 750 /StemV 80 /FontFile2 {first+3} 0 R >>'.encode(),
+            f'<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [{first+1} 0 R] /ToUnicode {first+5} 0 R >>'.encode(),
+            f'<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {first+2} 0 R /W [1 [{widths}]] /CIDToGIDMap {first+4} 0 R >>'.encode(),
+            f'<< /Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [-1100 -500 2200 1500] /ItalicAngle 0 /Ascent 1000 /Descent -250 /CapHeight 750 /StemV 80 /FontFile2 {first+3} 0 R >>'.encode(),
             stream(self.data), stream(gids), stream(cmap)]
         return objects, codes

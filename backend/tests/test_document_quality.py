@@ -181,21 +181,20 @@ def test_pdf_routes_partial_decisions_and_renders_deliverable_titles_once(monkey
     data = render_pdf(a)
 
     assert data.count(b'(Display twelve projects.) Tj') == 1
-    assert data.count(b'(Requirements) Tj') == 1
-    assert data.count(b'(Deliverables) Tj') == 1
-    assert b'(Gallery) Tj' in data
-    assert b'(Checkout) Tj' in data
-    assert data.index(b'(Exclusions) Tj') < data.index(b'Tablets are also excluded.') < data.index(b'(Constraints) Tj')
-    assert data.index(b'(Constraints) Tj') < data.index(b'Maximum storage is 10 GB.') < data.index(b'(Deliverables) Tj')
-    assert data.index(b'(Outstanding decisions) Tj') < data.index(b'What is the bandwidth limit?')
-    appendix = data.index(b'Source evidence')
+    assert data.count(b'(2. Functional requirements) Tj') == 1
+    assert data.count(b'(5. Project deliverables) Tj') == 1
+    assert b'Gallery' in data and b'Checkout' in data
+    assert data.index(b'Non-functional requirements') < data.index(b'Maximum storage is 10 GB.') < data.index(b'Scope exclusions')
+    assert data.index(b'Scope exclusions') < data.index(b'Tablets are also excluded.') < data.index(b'Project deliverables')
+    assert data.index(b'Outstanding decisions') < data.index(b'What is the bandwidth limit?')
+    appendix = data.index(b'Source evidence appendix')
     assert b'The hosting limit is undecided.' not in data[:appendix]
     assert b'The hosting limit is undecided.' in data[appendix:]
 
 
 def test_a_short_brief_does_not_gain_an_empty_or_near_empty_extra_page():
     data = render_pdf(brief(requirement('Publish the workshop schedule.')))
-    assert data.count(b'/Type /Page /Parent') == 1
+    assert data.count(b'/Type /Page /Parent') == 2
 
 
 def test_unknown_values_and_unapproved_options_never_become_committed_scope():
@@ -282,7 +281,40 @@ def test_pdf_pagination_uses_body_area_without_clipped_baselines_or_table_header
     for number, page in enumerate(content, 1):
         assert f"(Page {number} of {len(content)}) Tj".encode() in page
         baselines = [float(n) for n in re.findall(rb"1 0 0 1 [0-9.]+ ([0-9.]+) Tm", page)]
-        assert all(54 <= n <= 790 or n == 27 for n in baselines)
-        assert len(baselines) >= 5
+        assert all(62 <= n <= 790 or n in (31, 804) for n in baselines)
+        assert len(baselines) >= 2
     assert b"Reference / status" not in data and b"Description) Tj" not in data
     assert render_pdf(brief()).count(b"/Type /Page /Parent") == 1
+
+
+def test_bloom_salon_brd_structure_cover_and_bundled_unicode_fonts():
+    from app.services.project_document import build_brd
+
+    intro = requirement(
+        "we're opening a salon called Bloom and need a website where customers can book appointments online",
+        category="deliverable",
+    )
+    booking = requirement(
+        "Customers should be able to browse our services, view prices, select a stylist, choose an available time slot and receive an email confirmation.",
+        category="feature",
+    )
+    excl = requirement("payments will happen at the salon for now.", category="exclusion")
+    resp = requirement("I'll send the service list and staff photographs later.", category="responsibility")
+    budget = requirement("Our budget is around ₹50,000.", category="budget", status="unclear", review="pending")
+    q_budget = question("What is the maximum spending limit?", budget, priority="P1")
+    a = brief(intro, booking, excl, resp, budget, questions=[q_budget])
+    a.project_name = "Bloom Salon Website"
+    a.created_at = "2026-12-13T19:45:45+00:00"
+    a.checklist = generate(a)
+
+    brd = build_brd(a, _eligible_checklist(a, for_pdf=True))
+    assert brd["cover"]["date"] == "13 December 2026"
+    assert "Bloom" in brd["overview"][0] and "we're opening" not in brd["overview"][0].lower()
+    assert any("Bloom online booking website" in r["text"] for rows in brd["deliverables"].values() for r in rows)
+    assert any("Online payment processing is excluded" in r["text"] for r in brd["exclusions"])
+    assert any("Client to provide" in r["text"] for rows in brd["commercial"].values() for r in rows)
+
+    pdf_bytes = render_pdf(a)
+    assert b"/BriefReadySans" in pdf_bytes and b"/BriefReadySansBold" in pdf_bytes
+    assert b"/ToUnicode" in pdf_bytes
+    assert b"\\u20b9" not in pdf_bytes

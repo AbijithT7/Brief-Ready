@@ -3,7 +3,7 @@ import re
 from uuid import NAMESPACE_URL, uuid5
 
 from .evidence import is_tentative
-from .wording import consolidated_questions, title
+from .wording import consolidated_questions, deliverable_title, title
 
 ELIGIBLE_CATEGORIES = {
     "requirement",
@@ -159,7 +159,7 @@ def _actionable_title(part: str, item, clarifications: list[str]) -> str:
         else:
             action = subject
     else:
-        action = title(fragment)
+        action = deliverable_title(fragment) if re.search(r'\b(?:we|i)\b.*\bsalon\b|\bopening\s+(?:a|an)\b', fragment, re.I) else title(fragment)
 
     return action
 

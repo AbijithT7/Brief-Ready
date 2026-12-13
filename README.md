@@ -165,7 +165,7 @@ From `backend/`:
 .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
 ```
 
-- Verified: **264 passed** using temporary SQLite databases and mocked provider HTTP transports.
+- Verified: **265 passed** using temporary SQLite databases and mocked provider HTTP transports.
 - Optional live provider evaluation (requires live keys in `backend/.env` and incurs API usage):
 
 ```powershell
