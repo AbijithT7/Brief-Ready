@@ -8,6 +8,7 @@ export default function Layout() {
   const { pathname } = useLocation()
   const demo = mockMode || pathname === `/analyses/${EXAMPLE_ID}`
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
+  if (pathname === '/') return <Outlet />
   return (
     <>
       <a className="skip-link" href="#main-content">Skip to content</a>
