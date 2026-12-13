@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import CheckConstraint, Enum, ForeignKey, Text
@@ -42,6 +43,17 @@ class ExtractedItem(Base):
             "AND start_offset IS NOT NULL AND end_offset IS NOT NULL)",
             name="confirmed_item_has_evidence",
         ),
+        CheckConstraint(
+            "(evidence_quote IS NULL AND start_offset IS NULL AND end_offset IS NULL) OR "
+            "(evidence_quote IS NOT NULL AND length(trim(evidence_quote)) > 0 "
+            "AND start_offset IS NOT NULL AND end_offset IS NOT NULL)",
+            name="item_evidence_fields_together",
+        ),
+        CheckConstraint(
+            "status NOT IN ('missing', 'suggested') OR "
+            "(evidence_quote IS NULL AND start_offset IS NULL AND end_offset IS NULL)",
+            name="inferred_item_has_no_evidence",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -66,6 +78,14 @@ class ExtractedItem(Base):
         if self.edited_description is None:
             return self.original_description
         return self.edited_description
+
+    @property
+    def evidence_status(self) -> Literal["unverified"] | None:
+        if self.status == ItemStatus.unclear and (
+            not self.evidence_quote or self.start_offset is None or self.end_offset is None
+        ):
+            return "unverified"
+        return None
 
 
 class VagueTerm(Base):

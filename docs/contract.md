@@ -17,7 +17,7 @@ Response:
 
 Request:
 {
-"source_text": "Client's original message",
+"source_text": "We need a landing page. We want a modern design.",
 "project_name": "Website Development"
 }
 
@@ -33,7 +33,7 @@ Response:
 "status": "confirmed",
 "evidence_quote": "We need a landing page",
 "start_offset": 0,
-"end_offset": 25,
+"end_offset": 22,
 "user_status": "pending"
 }
 ],
@@ -41,19 +41,39 @@ Response:
 {
 "term": "modern",
 "context": "We want a modern design",
-"question": "What visual style do you prefer?"
+"question": "Which reference sites or brand guidelines should the landing page follow?"
 }
 ],
 "questions": [
 {
 "id": "uuid",
 "question": "What is the expected launch date?",
-"priority": "P1",
+"priority": "P2",
 "related_item_id": null,
 "user_status": "pending"
 }
 ]
 }
+
+Evidence offsets use zero-based Unicode character positions in the original `source_text`.
+`end_offset` is exclusive. A verified quote always equals `source_text[start_offset:end_offset]`
+using Python string indexing. The server prefers an exact match, then compares Unicode NFKD
+text with collapsed whitespace. For repeated eligible matches of the same kind it uses the
+first one. A fragment inside a word or number cannot verify a fact. The server can extend
+a fragment to its original clause to preserve a condition, negation, complete amount or date.
+For newly extracted, evidenced items, the original description uses that source wording.
+Dates retain the precision the client supplied, including dates without a year.
+
+If a confirmed or unclear item has no verifiable quote, its status is `unclear`, its quote
+and both offsets are null, and it includes `"evidence_status": "unverified"`. Missing items
+and suggestions carry null evidence fields. Recommendations appear in `items` with
+`status: "suggested"`. New items and questions start with `user_status: "pending"`.
+
+Vague terms highlight recognized subjective phrases when Gemini identifies an open detail in
+their source context. A definition elsewhere in the brief can resolve a phrase. Questions can
+also address missing details about ordinary project nouns, such as which systems must integrate.
+Clarifications link to the item they resolve. Rewordings of the same decision are consolidated,
+and analysis responses order the resulting questions from P1 through P4.
 
 ## 3. Retrieve an Analysis
 
@@ -66,7 +86,11 @@ vague terms and clarification questions.
 
 ### GET `/api/analyses`
 
-Returns a list of previously created analyses.
+Returns a list of previously created analyses ordered by project name, then analysis ID.
+Use `limit` (default 50, range 1–100) and `offset` (default 0, range 0–100000)
+to retrieve successive pages. The response remains a JSON array. Clients must request
+additional pages to display more than 50 records. Offset pagination is not a snapshot;
+concurrent inserts or deletions can shift later pages.
 
 ## 5. Update an Item
 
@@ -105,7 +129,11 @@ Allowed values:
 
 ### GET `/api/analyses/{analysis_id}/export`
 
-Returns the editable project brief in Markdown format.
+Returns the editable brief as UTF-8 `text/markdown`. Items use their current descriptions
+and are grouped by AI classification. Each item and clarification question includes its
+user review status, including pending and rejected decisions. Available evidence appears
+as blockquotes, and questions are ordered from P1 to P4. The suggested items section
+appears when the analysis contains suggestions. An unknown analysis ID returns 404.
 
 ## 8. Delete an Analysis
 
@@ -130,10 +158,10 @@ User status:
 
 Question priority:
 
-- P1: Critical blockers
-- P2: Scheduling and timeline
-- P3: Quality and acceptance criteria
-- P4: Optional improvements
+- P1 covers decisions that block scoping, estimating, starting or delivering the work.
+- P2 covers dates and sequencing needed for scheduling.
+- P3 covers measurable quality and acceptance decisions.
+- P4 covers discretionary preferences and optional improvements.
 
 ## Error Format
 
@@ -147,5 +175,24 @@ Common HTTP status codes:
 - 201: Resource created
 - 400: Invalid request
 - 404: Resource not found
+- 413: Request body exceeds the configured byte limit
 - 422: Validation error
 - 500: Internal server error
+- 502: Gemini failed or returned an invalid, blocked, or incomplete extraction
+- 503: Gemini extraction is unconfigured, unavailable, or rate-limited
+- 504: Gemini extraction timed out
+
+Extraction failures use the same string `detail` error format and do not create an analysis.
+
+## Operational limits and readiness
+
+Project names accept at most 200 characters; edited item descriptions accept at most
+10000 characters. Conversation length retains the configurable `MAX_CONVERSATION_LENGTH`
+limit (default 100000 characters). `MAX_REQUEST_BYTES` defaults to 1048576 bytes and
+limits the complete request body before JSON parsing, including chunked uploads.
+When raising conversation limits, also allow enough request bytes for JSON escaping.
+
+`GET /api/health` is the process liveness check. `GET /api/ready` checks database
+connectivity and returns `{"status":"ok"}` or 503 with
+`{"detail":"Database is unavailable."}`. It does not check provider credentials,
+provider availability, or schema migrations.
