@@ -15,6 +15,7 @@ from ..schemas.analysis import (
     ExtractedItemResponse,
     ItemUpdate,
     QuestionUpdate,
+    ProjectUpdate,
 )
 from ..services import analyses
 from ..services.markdown import render_markdown
@@ -120,3 +121,63 @@ def delete_analysis(analysis_id: UUID, session: SessionDep) -> Response:
     if not analyses.delete_analysis(session, analysis_id):
         raise HTTPException(status_code=404, detail="Analysis not found.")
     return Response(status_code=200)
+
+
+@router.patch("/analyses/{analysis_id}", response_model=AnalysisDetail)
+def update_project(analysis_id: UUID, patch: ProjectUpdate, session: SessionDep):
+    from datetime import datetime, timezone
+    analysis = get_analysis(analysis_id, session)
+    if patch.project_name is not None:
+        analysis.project_name = patch.project_name.strip()
+    if patch.checklist is not None:
+        valid = {str(item.id) for item in analysis.items}
+        if any(str(ref) not in valid for row in patch.checklist for ref in row.requirement_ids):
+            raise HTTPException(422, "Checklist references an unknown requirement.")
+        previous = {row['id']: row for row in analysis.checklist or []}
+        rows = [row.model_dump(mode="json") for row in patch.checklist]
+        for row in rows:
+            prior = previous.get(row['id'])
+            if prior and not row.get('manual'):
+                row['edited'] = bool(row.get('edited') or prior.get('edited') or
+                                     row['description'] != prior['description'] or
+                                     row['category'] != prior.get('category', 'General'))
+        analysis.checklist = rows
+    analysis.updated_at = datetime.now(timezone.utc).isoformat()
+    session.commit()
+    return analysis
+
+
+@router.post("/analyses/{analysis_id}/deliverables", response_model=AnalysisDetail)
+def generate_deliverables(analysis_id: UUID, session: SessionDep):
+    from ..services.deliverables import generate
+    from datetime import datetime, timezone
+    analysis = get_analysis(analysis_id, session)
+    analysis.checklist = generate(analysis)
+    analysis.updated_at = datetime.now(timezone.utc).isoformat()
+    session.commit()
+    return analysis
+
+
+def _pdf_filename(project_name: str) -> str:
+    import re
+    from unicodedata import normalize
+
+    stem = re.sub(r"[^\w]+", "-", normalize("NFKD", project_name).encode("ascii", "ignore").decode("ascii").lower()).strip("-")
+    return f"{stem or 'briefready'}.pdf"
+
+
+@router.get("/analyses/{analysis_id}/export.pdf")
+def export_pdf(analysis_id: UUID, session: SessionDep):
+    from ..services.pdf import render_pdf
+    analysis = get_analysis(analysis_id, session)
+    filename = _pdf_filename(analysis.project_name)
+    return Response(render_pdf(analysis), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                             "Access-Control-Expose-Headers": "Content-Disposition",
+                             "Cache-Control": "no-store"})
+
+
+@router.post("/example/export.pdf")
+def export_example(payload: AnalysisResponse):
+    from ..services.pdf import render_pdf
+    return Response(render_pdf(payload), media_type="application/pdf")

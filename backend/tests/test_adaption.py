@@ -336,6 +336,7 @@ def test_provider_selection_through_settings_and_dotenv(
         encoding="utf-8",
     )
     adaption_client.app.state.settings = Settings(_env_file=gemini_env)
+    adaption_client.delete(f"/api/analyses/{response.json()['analysis_id']}")
     gemini_response = submit(adaption_client)
     assert gemini_response.status_code == 201
     adaption_http.assert_not_called()

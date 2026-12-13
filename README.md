@@ -1,32 +1,75 @@
 # BriefReady
 
-BriefReady turns client conversations into structured project briefs. It extracts
-requirements, identifies unclear or missing details, generates clarification questions,
-and keeps supporting quotes linked to the original conversation.
-
-This branch contains the FastAPI backend. Frontend development and build instructions
-are not included here.
+BriefReady turns client conversations into structured, traceable project briefs. It extracts requirements, verifies evidence quotes and character offsets against the original message, highlights vague language and missing details, generates prioritized clarification questions, builds linked deliverable checklists, and exports share-ready Markdown or PDF briefs.
 
 ## Features
 
-- Extract requirements through Gemini or Adaption.
-- Verify evidence quotes and their character offsets against the source conversation.
-- Distinguish confirmed, unclear, missing, and suggested items.
-- Review items and questions with pending, accepted, or rejected decisions.
-- Edit requirement descriptions while preserving the original extraction.
-- Save analyses, retrieve paginated history, and export Markdown briefs.
-- Validate inputs, limit request sizes, and rate-limit analysis creation.
+- **AI requirement extraction:** Extracts structured requirements, vague terms, missing details, suggestions, and clarification questions through **Google Gemini** (`gemini`) or **Adaption Labs** (`adaption`).
+- **Evidence verification:** Verifies exact and NFKD-normalized quotes against `source_text` with Unicode character offsets (`start_offset`, `end_offset`), downgrading unverifiable claims to `unclear` with `evidence_status: "unverified"`.
+- **Classification & review workflow:** Groups items as `confirmed`, `unclear`, `missing`, or `suggested`, while tracking independent human review decisions (`pending`, `accepted`, `rejected`) and preserving original AI wording when descriptions are edited.
+- **Clarification resolution:** Consolidates duplicate decision questions ordered `P1`–`P4`, tracks `open` / `resolved` / `skipped` state with answer history, and re-queues linked requirements for review when answers change.
+- **Linked deliverables & exports:** Generates and updates deliverable checklists from approved scope and resolved clarifications, supports manual checklist items, and exports UTF-8 Markdown (`GET /api/analyses/{id}/export`) and A4 PDF briefs (`GET /api/analyses/{id}/export.pdf`, `POST /api/example/export.pdf`).
+- **Interactive web workspace:** React + Vite workspace with an intake landing page, New Brief form, Workspace hub, Example brief (`VITE_DATA_MODE=mock` or API mode), Brief library search/rename/delete, and split-pane source highlighting.
+- **API hardening:** Enforces input length limits, raw request body byte limits before JSON parsing, and per-IP rate limiting on analysis creation.
 
-## Stack
+## Architecture
 
-Python, FastAPI, Pydantic, SQLAlchemy, and Uvicorn. SQLite is the local default;
-PostgreSQL connections use psycopg. Dependencies are listed in
-[`backend/requirements.txt`](backend/requirements.txt). The test suite was verified
-with Python 3.14.
+```text
+React + Vite SPA (frontend/)
+  ├── Landing / New Brief / Workspace Hub / Brief Library / Review Workspace
+  ├── src/services/api.js          API adapter & browser-local demo mode (mock)
+  └── src/utils/review.js          Evidence offset lookup, checklist & Markdown helpers
+          │
+          │ HTTP / JSON, text/markdown, application/pdf
+          ▼
+FastAPI Backend (backend/)
+  ├── app/main.py                  App factory, CORS, request size middleware, lifespan DB setup
+  ├── app/api/                     REST routes (/api/health, /api/ready, /api/analyse, /api/analyses, /api/items, /api/questions)
+  ├── app/services/
+  │     ├── gemini.py / adaption.py  Provider adapters behind a shared schema (GeminiExtraction)
+  │     ├── extraction.py            Deterministic verification, deduplication, and classification
+  │     ├── evidence.py / scope.py   Quote/offset indexing and exclusion/scope checks
+  │     ├── vagueness.py / wording.py Subjective phrase detection and question consolidation
+  │     ├── deliverables.py          Checklist generation and state preservation
+  │     ├── project_document.py      Shared section assembly for exports
+  │     ├── markdown.py / pdf.py     Markdown and A4 PDF rendering (with embedded grayscale logo)
+  │     └── rate_limit.py            In-process sliding-window rate limiter
+  ├── app/models/ & migrations.py  SQLAlchemy ORM models + additive startup schema upgrades
+  └── app/database.py              SQLite (local default) & PostgreSQL (psycopg 3) engine setup
+```
 
-## Local setup
+### Repository layout
 
-Clone the repository and run these commands from its root using PowerShell:
+```text
+backend/
+  app/              FastAPI application, models, schemas, services, and print assets
+  tests/            Offline unit, integration, workflow, PDF, and browser server tests
+  scripts/          Live provider evaluation runner (evaluate_providers.py)
+  Procfile          Production process command for Render
+  requirements.txt  Python dependencies
+frontend/
+  src/              React components, pages, hooks, API/storage services, and styles
+  tests/            Playwright end-to-end tests (review.spec.js, api.spec.js)
+  public/           Static favicon
+docs/
+  contract.md       API contract and status semantics
+  providers.md      Gemini and Adaption provider configuration
+  backend-review.md Security/operational review and production priorities
+scripts/
+  start-local.ps1   Windows local launcher for backend + frontend
+start.cmd           Double-click Windows launcher calling scripts/start-local.ps1
+```
+
+## Installation
+
+### Prerequisites
+
+- **Python 3.14** (verified with the backend test suite)
+- **Node.js & npm** (for the React + Vite frontend and Playwright tests)
+
+### 1. Backend setup
+
+From the repository root:
 
 ```powershell
 cd backend
@@ -35,96 +78,85 @@ py -3.14 -m venv .venv
 Copy-Item .env.example .env
 ```
 
-If `.env` already exists, keep your existing configuration instead of copying over it.
-Edit `backend/.env` to select a provider and supply its credentials. For Gemini:
+On macOS/Linux, use `python3.14 -m venv .venv`, `cp .env.example .env`, and `.venv/bin/python`.
 
-```dotenv
-EXTRACTION_PROVIDER=gemini
-GEMINI_API_KEY=your-api-key
-GEMINI_MODEL=your-enabled-model-id
-```
-
-For Adaption, set `EXTRACTION_PROVIDER=adaption`, `ADAPTION_API_KEY`, and
-`ADAPTION_MODEL`. See the [provider guide](docs/providers.md) for details.
-Keep credentials in your local environment or deployment secret settings; `.env`
-is ignored by Git.
-
-Start the server from `backend/`:
+Edit `backend/.env` to choose a provider and set credentials (never commit `.env`). Start the API server from `backend/`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-On macOS/Linux, create the environment with `python3.14 -m venv .venv`, copy the
-example with `cp .env.example .env`, and replace `.\.venv\Scripts\python.exe` with
-`.venv/bin/python` in the commands above.
-
-- API documentation: <http://127.0.0.1:8000/docs>
+- API docs: <http://127.0.0.1:8000/docs>
 - Liveness: <http://127.0.0.1:8000/api/health>
 - Database readiness: <http://127.0.0.1:8000/api/ready>
 
-Tables are created at startup. The default SQLite file is `backend/briefready.db`
-when the server starts from `backend/`. Provider configuration is required for new
-analyses; health checks and stored-record operations do not call a provider.
+### 2. Frontend setup
 
-## Configuration
-
-Settings are loaded from environment variables and `backend/.env`; environment
-variables take precedence. See [`.env.example`](backend/.env.example).
-
-| Setting | Default / purpose |
-| --- | --- |
-| `DATABASE_URL` | `sqlite:///./briefready.db`; also accepts PostgreSQL URLs |
-| `EXTRACTION_PROVIDER` | `gemini`; alternatively `adaption` |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | Credentials and model for Gemini extraction |
-| `ADAPTION_API_KEY`, `ADAPTION_MODEL` | Credentials and model for Adaption extraction |
-| `GEMINI_TIMEOUT_SECONDS` | `45` |
-| `ADAPTION_TIMEOUT_SECONDS` | `45` |
-| `CORS_ORIGINS` | JSON array of permitted frontend origins; localhost ports 5173 and 3000 by default |
-| `MAX_CONVERSATION_LENGTH` | `100000` characters |
-| `MAX_REQUEST_BYTES` | `1048576` bytes for the entire request body |
-| `ANALYSIS_RATE_LIMIT` | `10` creation requests per client IP per window |
-| `ANALYSIS_RATE_WINDOW_SECONDS` | `60` |
-
-Project names allow up to 200 characters. Edited descriptions allow up to 10000
-characters. Request byte limits also apply to JSON escaping and chunked uploads.
-The rate limiter is local to each server process and resets on restart.
-
-## API example
-
-With a configured provider and the server running:
+From `frontend/`:
 
 ```powershell
-$brief = @{
-    project_name = 'Website Development'
-    source_text = 'Build a landing page. Keep the existing logo. We need to agree on a launch date.'
-} | ConvertTo-Json
-
-$analysis = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/api/analyse' -ContentType 'application/json' -Body $brief
-$analysis
+npm ci
+Copy-Item .env.example .env.local
+npm run dev
 ```
+
+Open the local URL printed by Vite (typically <http://localhost:5173>).
+
+### Windows quick start
+
+After installing dependencies and configuring `backend/.env` and `frontend/.env.local`, double-click `start.cmd` (or run `scripts/start-local.ps1`), which starts Uvicorn on `127.0.0.1:8000`, waits for `/api/ready`, and launches Vite on `127.0.0.1:5187`.
+
+## Environment variables
+
+### Backend (`backend/.env`, see [`backend/.env.example`](backend/.env.example))
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | `sqlite:///./briefready.db` | Database URL (`sqlite:///` or `postgresql://` / `postgres://`) |
+| `EXTRACTION_PROVIDER` | `gemini` | Active AI extraction provider (`gemini` or `adaption`) |
+| `GEMINI_API_KEY` | *(unset)* | Google Gemini Developer API key (required when provider is `gemini`) |
+| `GEMINI_MODEL` | `""` (`gemini-3.5-flash-lite` in `.env.example`) | Gemini model ID with available quota |
+| `GEMINI_TIMEOUT_SECONDS` | `45` | Gemini request timeout in seconds |
+| `ADAPTION_API_KEY` | *(unset)* | Adaption Labs API key (required when provider is `adaption`) |
+| `ADAPTION_MODEL` | `deepseek-v4-flash` | Adaption hosted model ID (see [`docs/providers.md`](docs/providers.md)) |
+| `ADAPTION_TIMEOUT_SECONDS` | `45` | Adaption request timeout in seconds |
+| `CORS_ORIGINS` | Localhost ports `5173`, `5187`, `3000` | JSON array of allowed frontend origins |
+| `MAX_CONVERSATION_LENGTH` | `100000` | Maximum `source_text` length in characters |
+| `MAX_REQUEST_BYTES` | `1048576` | Maximum HTTP request body size in bytes before JSON parsing |
+| `ANALYSIS_RATE_LIMIT` | `10` | Maximum analysis creation requests per client IP per window |
+| `ANALYSIS_RATE_WINDOW_SECONDS` | `60` | Sliding rate-limit window duration in seconds |
+| `RENDER` | `false` | Enables forwarded IP trust (`X-Forwarded-For`) behind Render proxy |
+
+### Frontend (`frontend/.env.local`, see [`frontend/.env.example`](frontend/.env.example))
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VITE_DATA_MODE` | `api` | `api` to use the FastAPI backend, or `mock` for browser-only demo mode |
+| `VITE_API_BASE_URL` | `http://localhost:8000` | Base URL of the FastAPI backend |
+
+## API summary
+
+See [`docs/contract.md`](docs/contract.md) for request/response schemas, evidence offset semantics, and error codes.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/health` | Process liveness |
-| `GET` | `/api/ready` | Database connectivity; returns 503 when unavailable |
-| `POST` | `/api/analyse` | Extract and persist an analysis |
-| `GET` | `/api/analyses?limit=50&offset=0` | List a page of analyses |
-| `GET` | `/api/analyses/{analysis_id}` | Retrieve analysis and source text |
-| `PATCH` | `/api/items/{item_id}` | Edit description or review status |
-| `PATCH` | `/api/questions/{question_id}` | Update question review status |
-| `GET` | `/api/analyses/{analysis_id}/export` | Download the brief as Markdown |
-| `DELETE` | `/api/analyses/{analysis_id}` | Delete an analysis and its children |
+| `GET` | `/api/ready` | Database connectivity check (`503` if unavailable) |
+| `POST` | `/api/analyse` | Extract, verify, and persist a new analysis (`POST /api/analyses` alias) |
+| `GET` | `/api/analyses?limit=50&offset=0` | Paginated list of saved analyses |
+| `GET` | `/api/analyses/{analysis_id}` | Retrieve full analysis, source text, and checklist |
+| `PATCH` | `/api/analyses/{analysis_id}` | Update `project_name` and/or `checklist` |
+| `DELETE` | `/api/analyses/{analysis_id}` | Delete an analysis and its child records |
+| `PATCH` | `/api/items/{item_id}` | Edit requirement description or `user_status` |
+| `PATCH` | `/api/questions/{question_id}` | Update question `user_status`, `answer`, or `resolution` |
+| `POST` | `/api/analyses/{analysis_id}/deliverables` | Regenerate deliverable checklist from approved scope |
+| `GET` | `/api/analyses/{analysis_id}/export` | Download the brief as UTF-8 Markdown |
+| `GET` | `/api/analyses/{analysis_id}/export.pdf` | Download the brief as an A4 PDF |
+| `POST` | `/api/example/export.pdf` | Render an unsaved `AnalysisResponse` payload as PDF |
 
-History returns an array ordered by project name and analysis ID. It defaults to 50
-records per page, allows at most 100, and accepts offsets from 0 through 100000.
-Clients must request additional pages for larger histories. `POST /api/analyses`
-is also supported as an alias for creation.
+## Verification
 
-Errors use `{"detail":"Description of the error"}`. See the
-[API contract](docs/contract.md) for response fields, evidence semantics, and status codes.
-
-## Tests
+### Backend tests
 
 From `backend/`:
 
@@ -132,51 +164,58 @@ From `backend/`:
 .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
 ```
 
-The default suite uses temporary databases and mocked provider network transports.
-The backend hardening pass passed all 232 tests, including 12 new regression tests.
-This does not establish live provider availability or production load capacity.
-
-Live evaluations are separate and require provider credentials; they can incur API costs:
+- Verified: **260 passed** using temporary SQLite databases and mocked provider HTTP transports.
+- Optional live provider evaluation (requires live keys in `backend/.env` and incurs API usage):
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/evaluate_providers.py --providers gemini adaption
 ```
 
-## Deployment and current limitations
+### Frontend checks & E2E tests
 
-For Render, use `backend` as the service root, install with
-`pip install -r requirements.txt`, and start with the command in
-[`backend/Procfile`](backend/Procfile):
+From `frontend/`:
 
-```sh
-uvicorn app.main:app --host 0.0.0.0 --port $PORT
+```powershell
+npm run lint
+npm run build
+npm run test:e2e
 ```
 
-Set the database URL, provider credentials, model, and permitted frontend origins in
-the service environment. Use a persistent database for saved briefs. `/api/ready`
-checks database connectivity; it does not validate provider credentials or schema versions.
+- `npm run lint` (`oxlint`): 0 errors (5 pre-existing non-blocking warnings in `MosaicPromptTemplate.tsx`).
+- `npm run build` (`vite build`): builds production bundle into `frontend/dist/`.
+- `npm run test:e2e` (`playwright test`): **12 passed** across desktop, mobile, and API-mode projects (including PDF export and real SQLite database persistence via `backend/tests/browser_server.py`). Requires Playwright Chromium (`npx playwright install chromium`) or `PLAYWRIGHT_CHANNEL=chrome`.
 
-**The API currently has no authentication or record ownership.** Records are shared
-among callers who can reach it. Add authentication and authorization before exposing
-private briefs in a multi-user deployment. CORS does not provide access control.
+## Deployment instructions
 
-Startup table creation does not migrate existing schemas. Production work also includes
-versioned migrations, tested backups, shared rate limits, extraction concurrency controls,
-and monitoring. The [backend review](docs/backend-review.md) explains these priorities
-and the changes already implemented.
+### Backend (Render)
 
-## Repository layout
+1. Create a Web Service with **Root Directory** set to `backend`.
+2. **Build Command:** `pip install -r requirements.txt`
+3. **Start Command:** from [`backend/Procfile`](backend/Procfile):
+   ```sh
+   uvicorn app.main:app --host 0.0.0.0 --port $PORT
+   ```
+4. Configure environment variables:
+   - `DATABASE_URL`: Managed PostgreSQL connection string (`postgres://` and `postgresql://` are automatically normalized to `postgresql+psycopg://`).
+   - `EXTRACTION_PROVIDER`: `gemini` or `adaption`, plus the corresponding `*_API_KEY` and `*_MODEL`.
+   - `CORS_ORIGINS`: JSON array containing the exact deployed frontend origin(s), e.g. `["https://your-frontend.example.com"]`.
+   - `RENDER=true`: Enables reading client IP from `X-Forwarded-For` for rate limiting behind Render's proxy.
 
-```text
-backend/
-  app/api/          HTTP routes and error handling
-  app/models/       Database models
-  app/schemas/      Request, response, and extraction validation
-  app/services/     Providers, evidence verification, and brief processing
-  tests/            Offline unit and integration tests
-  scripts/          Live provider evaluations
-docs/
-  contract.md       API contract
-  providers.md      Provider configuration and evaluations
-  backend-review.md Improvements and production priorities
-```
+### Frontend (Static / Vite hosting)
+
+1. Set **Root Directory** to `frontend`.
+2. **Build Command:** `npm ci && npm run build`
+3. **Publish / Output Directory:** `dist`
+4. Set build-time environment variables:
+   - `VITE_DATA_MODE=api`
+   - `VITE_API_BASE_URL=https://your-backend.onrender.com`
+5. Ensure single-page app route fallback (rewriting unknown paths to `index.html`) is enabled on your static host so deep links like `/analyses/{id}` and `/library` load cleanly.
+
+## Actual limitations
+
+- **No authentication or record ownership:** All CRUD and export endpoints operate on a shared collection. CORS does not restrict direct API callers. Add authentication, authorization, and per-user/team ownership checks before exposing private briefs in a shared production deployment (see [`docs/backend-review.md`](docs/backend-review.md)).
+- **Startup additive migrations only:** `Base.metadata.create_all()` and `app/migrations.py` create missing tables and add new columns at startup (with a PostgreSQL advisory lock), but do not handle destructive schema edits or versioned rollbacks (e.g., Alembic). Back up databases before schema changes.
+- **Process-local rate limiting:** `AnalysisRateLimiter` stores request timestamps in process memory; quotas reset on restart and are not shared across multiple server replicas or workers.
+- **Synchronous extraction requests:** AI extraction runs inline inside `POST /api/analyse` HTTP requests (bounded by `GEMINI_TIMEOUT_SECONDS` / `ADAPTION_TIMEOUT_SECONDS`) rather than a durable background job queue.
+- **Demo mode (`VITE_DATA_MODE=mock`) limitations:** Browser demo mode stores briefs and review state in `localStorage` and leaves custom user messages as unanalysed drafts; full AI extraction requires the backend API.
+- **Verification scope:** All automated backend tests run offline with SQLite and mocked Gemini/Adaption HTTP transports; live provider API availability/quotas, live PostgreSQL connectivity, and multi-worker concurrency were not verified in this environment.

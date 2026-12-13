@@ -69,8 +69,10 @@ and both offsets are null, and it includes `"evidence_status": "unverified"`. Mi
 and suggestions carry null evidence fields. Recommendations appear in `items` with
 `status: "suggested"`. New items and questions start with `user_status: "pending"`.
 
-Vague terms highlight recognized subjective phrases when Gemini identifies an open detail in
-their source context. A definition elsewhere in the brief can resolve a phrase. Questions can
+Vague terms highlight open decisions identified by the extraction provider or contextual
+detection. New terms include verified `start_offset` and `end_offset` and a
+`clarification_id` that identifies the question to answer. A reason is returned when
+available. A definition elsewhere in the brief can resolve a phrase. Questions can
 also address missing details about ordinary project nouns, such as which systems must integrate.
 Clarifications link to the item they resolve. Rewordings of the same decision are consolidated,
 and analysis responses order the resulting questions from P1 through P4.
@@ -80,7 +82,10 @@ and analysis responses order the resulting questions from P1 through P4.
 ### GET `/api/analyses/{analysis_id}`
 
 Returns the complete analysis, including source text, items,
-vague terms and clarification questions.
+vague terms and clarification questions. Responses also include `created_at`,
+`updated_at` and a `checklist` array. Clarification questions include their current
+`answer`, `resolution` (`open`, `resolved` or `skipped`) and answer `history`.
+Legacy records may have blank timestamps because their original dates were not stored.
 
 ## 4. List Previous Analyses
 
@@ -116,26 +121,63 @@ Original AI-generated content must remain available for reference.
 
 Request:
 {
-"user_status": "accepted"
+"user_status": "accepted",
+"answer": "The approved launch date is 15 January 2027",
+"resolution": "resolved"
 }
 
-Allowed values:
+Allowed `user_status` values:
 
 - pending
 - accepted
 - rejected
 
-## 7. Export Analysis
+Answers are limited to 10000 characters. A resolution can be `open`, `resolved` or
+`skipped`. Ambiguous answers remain open. Updating an answer records it in question
+history; a linked requirement returns to pending review after its clarification changes.
+
+## 7. Update a Project
+
+### PATCH `/api/analyses/{analysis_id}`
+
+Accepts `project_name`, `checklist`, or both. A checklist entry contains an `id`,
+nonblank `description`, optional `category`, `requirement_ids`, `completed` and
+`manual`. Requirement references must belong to this analysis. Project names are
+limited to 200 characters, descriptions to 10000 characters and a checklist to 1000
+entries. Changes update `updated_at`.
+
+## 8. Generate Deliverables
+
+### POST `/api/analyses/{analysis_id}/deliverables`
+
+Refreshes checklist tasks from eligible requirements and resolved clarifications. Confirmed
+scope gets draft tasks during analysis. Eligible tasks become approved after review and
+resolution of linked decisions. Explicit exclusions and rejected, suggested or unresolved
+features are omitted. Regeneration retains manually added tasks and edits and completion
+state for generated tasks that still apply.
+
+## 9. Export Analysis
 
 ### GET `/api/analyses/{analysis_id}/export`
 
 Returns the editable brief as UTF-8 `text/markdown`. Items use their current descriptions
 and are grouped by AI classification. Each item and clarification question includes its
 user review status, including pending and rejected decisions. Available evidence appears
-as blockquotes, and questions are ordered from P1 to P4. The suggested items section
-appears when the analysis contains suggestions. An unknown analysis ID returns 404.
+as blockquotes, and questions are ordered from P1 to P4. Resolved answers and nonempty
+deliverable checklist categories are included. The suggested items section appears when
+the analysis contains suggestions. An unknown analysis ID returns 404.
 
-## 8. Delete an Analysis
+### GET `/api/analyses/{analysis_id}/export.pdf`
+
+Returns an A4 PDF attachment built from the current saved project. The numbered sections
+distinguish approved scope from draft scope and open decisions and include the source
+evidence separately.
+
+### POST `/api/example/export.pdf`
+
+Renders an `AnalysisResponse` as a PDF without saving it.
+
+## 10. Delete an Analysis
 
 ### DELETE `/api/analyses/{analysis_id}`
 

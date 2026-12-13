@@ -12,6 +12,26 @@ from app.services.vagueness import find_subjective_phrases
 from .gemini_fakes import gemini_response, item, reply_with, result, submit
 
 
+def _term_text(term):
+    return {key: term[key] for key in ("term", "context", "question")}
+
+
+def test_provider_can_ground_contextual_terms_beyond_literal_candidates(client, gemini_http):
+    source = "The museum signs should be legible from the queue."
+    reply_with(gemini_http, gemini_response(result(vague_terms=[{
+        "term": "legible from the queue",
+        "context": source,
+        "reason": "The queue distance and minimum type size are undefined.",
+        "question": "From what distance must visitors be able to read the sign?",
+    }])))
+    data = submit(client, source).json()
+    term, = data["vague_terms"]
+    question, = data["questions"]
+    assert source[term["start_offset"]:term["end_offset"]] == term["term"]
+    assert term["clarification_id"] == question["id"]
+    assert "type size" in term["reason"]
+
+
 def test_structured_output_is_verified_linked_and_persisted(client, gemini_http):
     facts = {
         "requirement": "Support volunteers.", "deliverable": "Deliver a modern cafe\u0301 guide.",
@@ -50,7 +70,7 @@ def test_structured_output_is_verified_linked_and_persisted(client, gemini_http)
     for inferred in (missing, suggested):
         assert inferred["evidence_quote"] is inferred["start_offset"] is inferred["end_offset"] is None
     assert data["questions"][0]["related_item_id"] == data["items"][1]["id"]
-    assert data["vague_terms"] == [
+    assert [_term_text(term) for term in data["vague_terms"]] == [
         {
             "term": "modern", "context": facts["deliverable"],
             "question": "Which design references should the guide follow?",
@@ -97,7 +117,7 @@ def test_vague_terms_require_a_whole_phrase_in_verified_context(client, gemini_h
     response = submit(client, source)
     assert response.status_code == 201
     data = response.json()
-    assert data["vague_terms"] == [
+    assert [_term_text(term) for term in data["vague_terms"]] == [
         {"term": term, "context": context, "question": question}
         for term, context, question in unresolved
     ]
@@ -187,8 +207,9 @@ def test_client_instructions_have_only_the_user_role_and_no_review_authority(cli
     # Even a model that follows the embedded instruction cannot set a review decision.
     overreach = result(items=[{**item("Build a calendar.", "Build a calendar."), "user_status": "accepted"}])
     reply_with(gemini_http, gemini_response(overreach))
+    client.delete(f"/api/analyses/{response.json()['analysis_id']}")
     assert submit(client, source).status_code == 502
-    assert len(client.get("/api/analyses").json()) == 1
+    assert len(client.get("/api/analyses").json()) == 0
 
 
 @pytest.mark.parametrize("kind", [
@@ -365,7 +386,7 @@ def test_literal_candidates_and_contextual_findings_are_independent(client, gemi
         {"term": "fast", "context": open_detail, "question": q},
         {"term": "dashboard", "context": open_detail, "question": "What dashboard?"},
     ])))
-    assert submit(client, source).json()["vague_terms"] == [
+    assert [_term_text(term) for term in submit(client, source).json()["vague_terms"]] == [
         {"term": "fast", "context": open_detail, "question": q},
     ]
 
@@ -543,7 +564,7 @@ def test_questions_and_vague_terms_cannot_invent_ungrounded_numbers(client, gemi
     data = submit(client, source).json()
     displayed = json.dumps([data["items"], data["questions"], data["vague_terms"]])
     assert "50,000" not in displayed and "2031" not in displayed and "200 ms" not in displayed
-    assert data["vague_terms"] == []
+    assert [term["term"] for term in data["vague_terms"]] == ["fast"]
 
 
 def test_questions_can_rephrase_numbers_grounded_in_the_evidence(client, gemini_http):
@@ -674,7 +695,7 @@ def test_clothing_brand_conversation_regression(client, gemini_http):
     assert (admin_question["question"], admin_question["priority"], admin_question["user_status"]) == (
         "Should an admin dashboard be included in the initial scope?", "P4", "pending",
     )
-    assert data["vague_terms"] == [{
+    assert [_term_text(term) for term in data["vague_terms"]] == [{
         "term": "modern", "context": style,
         "question": "Which visual references should define the modern, premium look?",
     }]

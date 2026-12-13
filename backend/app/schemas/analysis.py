@@ -42,7 +42,33 @@ class ItemUpdate(BaseModel):
 class QuestionUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    user_status: UserStatus
+    user_status: UserStatus | None = None
+    answer: str | None = Field(default=None, max_length=10000)
+    resolution: Literal["open", "resolved", "skipped"] | None = None
+
+    @model_validator(mode="after")
+    def validate_patch(self):
+        if not self.model_fields_set or any(getattr(self, key) is None for key in self.model_fields_set):
+            raise ValueError("Provide a non-null answer, resolution or review status")
+        if self.resolution == "resolved" and self.answer is not None and not self.answer.strip():
+            raise ValueError("An answer is required to resolve a question")
+        return self
+
+
+class ChecklistItem(BaseModel):
+    id: str = Field(max_length=100)
+    description: Annotated[NonBlankText, Field(max_length=10000)]
+    category: str = Field(default="General", max_length=100)
+    requirement_ids: list[UUID] = Field(default_factory=list)
+    completed: bool = False
+    manual: bool = False
+    edited: bool = False
+    status: Literal["draft", "approved"] = "draft"
+
+
+class ProjectUpdate(BaseModel):
+    project_name: Annotated[NonBlankText, Field(max_length=200)] | None = None
+    checklist: list[ChecklistItem] | None = Field(default=None, max_length=1000)
 
 
 class ORMResponse(BaseModel):
@@ -72,6 +98,10 @@ class VagueTermResponse(ORMResponse):
     term: str
     context: str
     question: str
+    start_offset: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    end_offset: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    reason: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    clarification_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ClarificationQuestionResponse(ORMResponse):
@@ -80,11 +110,17 @@ class ClarificationQuestionResponse(ORMResponse):
     priority: QuestionPriority
     related_item_id: UUID | None
     user_status: UserStatus
+    answer: str = ""
+    resolution: str = "open"
+    history: list = Field(default_factory=list)
 
 
 class AnalysisResponse(ORMResponse):
     analysis_id: UUID
     project_name: str
+    created_at: str = ""
+    updated_at: str = ""
+    checklist: list = Field(default_factory=list)
     items: list[ExtractedItemResponse]
     vague_terms: list[VagueTermResponse]
     questions: list[ClarificationQuestionResponse]

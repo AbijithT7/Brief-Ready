@@ -16,6 +16,7 @@ class DraftRecord(BaseModel):
 Category = Literal[
     "requirement", "deliverable", "feature", "deadline", "timeline", "budget",
     "person", "responsibility", "constraint", "dependency", "acceptance_criterion",
+    "objective", "preference", "exclusion", "design", "usability", "content",
 ]
 
 
@@ -89,6 +90,7 @@ class DraftVagueTerm(DraftRecord):
     term: NonBlankText
     context: NonBlankText
     question: NonBlankText
+    reason: NonBlankText | None = None
 
 
 class DraftGeneralQuestion(DraftQuestion):

@@ -48,4 +48,15 @@ def render_markdown(analysis: AnalysisResponse) -> str:
         f"- **{q.priority.value}** — {_inline(q.question)} *(User review: {q.user_status.value})*"
         for q in analysis.questions
     ]))
+    resolved = [
+        f"- {q.question} Answer: {q.answer}"
+        for q in analysis.questions
+        if q.resolution == "resolved"
+    ]
+    if resolved:
+        sections.append(_section("Resolved clarification answers", resolved))
+    from .pdf import document_sections
+    for title, entries in document_sections(analysis):
+        if (title.startswith("Deliverables /") or title == "Deliverable checklist") and entries:
+            sections.append(_section(title, ["- " + row for row in entries]))
     return "\n\n".join(sections) + "\n"

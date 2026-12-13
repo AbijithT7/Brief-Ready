@@ -3,7 +3,8 @@ from __future__ import annotations
 from typing import Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, Enum, ForeignKey, Text
+from sqlalchemy import CheckConstraint, Enum, ForeignKey, Text, JSON
+from datetime import datetime, timezone
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..enums import ItemStatus, QuestionPriority, UserStatus
@@ -14,8 +15,12 @@ class Analysis(Base):
     __tablename__ = "analyses"
 
     analysis_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    request_key: Mapped[str | None] = mapped_column(unique=True)
     project_name: Mapped[str]
     source_text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(default=lambda: datetime.now(timezone.utc).isoformat())
+    updated_at: Mapped[str] = mapped_column(default=lambda: datetime.now(timezone.utc).isoformat())
+    checklist: Mapped[list] = mapped_column(JSON, default=list)
 
     items: Mapped[list[ExtractedItem]] = relationship(
         back_populates="analysis", cascade="all, delete-orphan", passive_deletes=True
@@ -68,7 +73,9 @@ class ExtractedItem(Base):
     start_offset: Mapped[int | None]
     end_offset: Mapped[int | None]
     user_status: Mapped[UserStatus] = mapped_column(
-        Enum(UserStatus, create_constraint=True), server_default=UserStatus.pending.value
+        Enum(UserStatus, create_constraint=True),
+        default=UserStatus.pending,
+        server_default=UserStatus.pending.value,
     )
     analysis: Mapped[Analysis] = relationship(back_populates="items")
 
@@ -98,6 +105,10 @@ class VagueTerm(Base):
     term: Mapped[str]
     context: Mapped[str] = mapped_column(Text)
     question: Mapped[str] = mapped_column(Text)
+    start_offset: Mapped[int | None]
+    end_offset: Mapped[int | None]
+    reason: Mapped[str | None] = mapped_column(Text)
+    clarification_id: Mapped[str | None]
     analysis: Mapped[Analysis] = relationship(back_populates="vague_terms")
 
 
@@ -109,6 +120,9 @@ class ClarificationQuestion(Base):
         ForeignKey("analyses.analysis_id", ondelete="CASCADE"), index=True
     )
     question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text, default="")
+    resolution: Mapped[str] = mapped_column(default="open")
+    history: Mapped[list] = mapped_column(JSON, default=list)
     priority: Mapped[QuestionPriority] = mapped_column(
         Enum(QuestionPriority, create_constraint=True)
     )
@@ -116,7 +130,9 @@ class ClarificationQuestion(Base):
         ForeignKey("extracted_items.id", ondelete="SET NULL")
     )
     user_status: Mapped[UserStatus] = mapped_column(
-        Enum(UserStatus, create_constraint=True), server_default=UserStatus.pending.value
+        Enum(UserStatus, create_constraint=True),
+        default=UserStatus.pending,
+        server_default=UserStatus.pending.value,
     )
     analysis: Mapped[Analysis] = relationship(back_populates="questions")
     related_item: Mapped[ExtractedItem | None] = relationship()

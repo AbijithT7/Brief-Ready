@@ -1,0 +1,31 @@
+# Environments and secrets
+.env
+.env.*
+!.env.example
+
+# Python and backend artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Frontend build and test artifacts
+node_modules/
+dist/
+dist-ssr/
+*.local
+test-results/
+playwright-report/
+
+# Temporary directories and logs
+.test-tmp/
+.taste-skill/
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db

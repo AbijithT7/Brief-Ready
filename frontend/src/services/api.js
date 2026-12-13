@@ -1,0 +1,226 @@
+import { EXAMPLE_ID, isExampleSource, makeExample } from '../data/example'
+import { newId } from '../utils/id'
+import { checklistMarkdown, demoMarkdown, generateLocalDeliverables, isAmbiguousAnswer, pdfFilename } from '../utils/review'
+import { changeNotes, mockPrefix, readNotes, readStored, writeStored } from './storage'
+
+export const mockMode = import.meta.env.VITE_DATA_MODE === 'mock'
+const baseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/+$/, '')
+const isMock = id => mockMode || id === EXAMPLE_ID || Boolean(readStored(mockPrefix + id))
+const scope = id => isMock(id) ? 'mock' : baseUrl
+const pathId = encodeURIComponent
+let submittedAnalysis = null
+
+async function request(path, { method = 'GET', body, signal, markdown = false } = {}) {
+  let response
+  try {
+    response = await fetch(baseUrl + path, {
+      method, signal,
+      headers: { Accept: markdown ? 'text/markdown, text/plain, application/json' : 'application/json', ...(body && { 'Content-Type': 'application/json' }) },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  } catch (error) {
+    if (error.name === 'AbortError') throw error
+    throw new Error('Could not reach the analysis service. Check your connection and try again.')
+  }
+  const text = await response.text()
+  const isJson = response.headers.get('content-type')?.includes('json')
+  let data = text
+  if (text && isJson) {
+    try { data = JSON.parse(text) } catch { throw new Error('The analysis service returned an unreadable response.') }
+  }
+  if (!response.ok) {
+    const detail = Array.isArray(data?.detail) ? data.detail.map(entry => entry.msg).join(' ') : data?.detail
+    throw new Error(typeof detail === 'string' ? detail : `The analysis service returned an error (${response.status}). Please try again.`)
+  }
+  return data
+}
+
+function getMock(id) {
+  const record = readStored(mockPrefix + id)
+  if (record) return record
+  if (id === EXAMPLE_ID) {
+    const example = makeExample()
+    example.checklist = generateLocalDeliverables(example)
+    return example
+  }
+  throw new Error('This brief could not be found in this browser.')
+}
+
+function listMockStored() {
+  return Object.keys(localStorage)
+    .filter(key => key.startsWith(mockPrefix) && key !== mockPrefix + EXAMPLE_ID)
+    .map(readStored)
+    .filter(Boolean)
+}
+
+export async function createAnalysis({ project_name, source_text }, signal) {
+  const trimmedName = project_name.trim()
+  if (!mockMode) {
+    const data = await request('/api/analyse', { method: 'POST', body: { project_name: trimmedName, source_text }, signal })
+    if (!data?.analysis_id) throw new Error('The analysis service did not return a brief ID.')
+    // POST already contains the review data. Hand it to the next view in memory.
+    submittedAnalysis = { ...data, source_text }
+    return data.analysis_id
+  }
+  const duplicate = listMockStored().find(
+    entry => entry.project_name?.trim() === trimmedName && entry.source_text?.trim() === source_text.trim(),
+  )
+  if (duplicate) return duplicate.analysis_id
+  const id = newId()
+  const data = isExampleSource(source_text) ? makeExample(id, trimmedName, source_text) : {
+    analysis_id: id, project_name: trimmedName, source_text, demo_kind: 'draft', items: [], vague_terms: [], questions: [], checklist: [],
+  }
+  data.checklist = generateLocalDeliverables(data)
+  const now = new Date().toISOString()
+  writeStored(mockPrefix + id, { ...data, created_at: now, updated_at: now })
+  return id
+}
+
+export async function listAnalyses(signal) {
+  if (!mockMode) {
+    const data = await request('/api/analyses?limit=100', { signal })
+    const rows = Array.isArray(data) ? data : data?.analyses
+    if (!Array.isArray(rows)) throw new Error('The analysis service returned an unreadable brief list.')
+    if (rows.length === 100) {
+      for (let offset = 100; ; offset += 100) {
+        const page = await request(`/api/analyses?limit=100&offset=${offset}`, { signal })
+        rows.push(...page)
+        if (page.length < 100) break
+      }
+    }
+    const drafts = listMockStored()
+    return [...rows, ...drafts.filter(draft => !rows.some(row => row.analysis_id === draft.analysis_id))]
+  }
+  return listMockStored().sort((a, b) => (b.updated_at || b.created_at || '').localeCompare(a.updated_at || a.created_at || ''))
+}
+
+export async function getAnalysis(id, signal) {
+  let analysis
+  if (isMock(id)) analysis = getMock(id)
+  else if (submittedAnalysis?.analysis_id === id) {
+    analysis = submittedAnalysis
+    submittedAnalysis = null
+  } else analysis = await request(`/api/analyses/${pathId(id)}`, { signal })
+  if (!analysis?.analysis_id || typeof analysis.source_text !== 'string' ||
+      !['items', 'vague_terms', 'questions'].every(key => Array.isArray(analysis[key]))) {
+    throw new Error('The analysis service returned an incomplete brief.')
+  }
+  const legacy = readNotes(scope(id), id)
+  const migrationKey = 'briefready.checklist-migrated.' + id
+  if (!isMock(id) && !readStored(migrationKey) && legacy.manual.length) {
+    const saved = analysis.checklist || []
+    const savedIds = new Set(saved.map(task => task.id))
+    const manual = legacy.manual.filter(task => !savedIds.has(task.id)).map(task => ({
+      ...task,
+      category: 'General',
+      requirement_ids: [],
+      manual: true,
+      completed: Boolean(legacy.completed[task.id]),
+      status: 'approved',
+    }))
+    if (manual.length) analysis = await updateProject(id, { checklist: [...saved, ...manual] })
+    writeStored(migrationKey, true)
+  }
+  return { analysis, notes: { ...legacy, tasks: analysis.checklist ?? [] } }
+}
+
+export function updateNotes(id, transform) {
+  return changeNotes(scope(id), id, transform)
+}
+
+export async function updateRecord(id, collection, record, patch) {
+  // The API allows edits but its item response does not require an original-description field.
+  if (collection === 'items' && patch.description !== undefined) {
+    updateNotes(id, notes => ({
+      ...notes,
+      originals: { ...notes.originals, [record.id]: notes.originals[record.id] ?? record.original_description ?? record.description },
+    }))
+  }
+  if (isMock(id)) {
+    const analysis = getMock(id)
+    const existing = analysis[collection].find(entry => entry.id === record.id)
+    const updated = { ...existing, ...patch }
+    if (collection === 'items' && patch.description !== undefined && !existing.original_description) {
+      updated.original_description = existing.description
+    }
+    const rows = analysis[collection].map(entry => entry.id === record.id ? updated : entry)
+    const nextState = { ...analysis, [collection]: rows, updated_at: new Date().toISOString() }
+    if (collection === 'questions') {
+      if (updated.resolution === 'resolved' && isAmbiguousAnswer(updated.answer)) {
+        updated.resolution = 'open'
+      }
+      updated.answer = (updated.answer || '').trim()
+      updated.history = [...(record.history || []), { answer: updated.answer, resolution: updated.resolution, at: new Date().toISOString() }]
+      const updatedQuestions = rows
+      nextState.items = analysis.items.map(item => {
+        if (item.id !== updated.related_item_id) return item
+        const marker = '\nClarification answers:'
+        const base = (item.description || '').split(marker)[0]
+        const resolvedForItem = updatedQuestions.filter(q => q.related_item_id === item.id && q.resolution === 'resolved')
+        const nextDesc = base + (resolvedForItem.length
+          ? `${marker}\n${resolvedForItem.map(q => `${q.question} ${q.answer}`).join('\n')}`
+          : '')
+        return {
+          ...item,
+          original_description: item.original_description ?? item.description,
+          user_status: 'pending',
+          description: nextDesc,
+        }
+      })
+    }
+    nextState.checklist = generateLocalDeliverables(nextState)
+    writeStored(mockPrefix + id, nextState)
+    return updated
+  }
+  const result = await request(`/api/${collection}/${pathId(record.id)}`, { method: 'PATCH', body: patch })
+  return { ...record, ...patch, ...(result?.id === record.id ? result : {}) }
+}
+
+export async function exportAnalysis(analysis, notes, signal) {
+  if (isMock(analysis.analysis_id)) return demoMarkdown(analysis, notes)
+  const data = await request(`/api/analyses/${pathId(analysis.analysis_id)}/export`, { signal, markdown: true })
+  const markdown = typeof data === 'string' ? data : data?.markdown
+  if (!markdown?.trim()) throw new Error('The analysis service returned an empty export.')
+  // Newer API versions include the persisted checklist; retain local fallback for older servers.
+  const hasChecklist = /^## (?:Deliverables(?:[ \t]*\/|[ \t]+checklist)|Deliverable checklist)[ \t]*\r?$/im.test(markdown)
+  if (hasChecklist) return markdown
+  return markdown.trimEnd() + '\n\n' + checklistMarkdown(analysis, notes, 'Deliverables checklist') + '\n'
+}
+
+export async function updateProject(id, patch) {
+  if (isMock(id)) {
+    const data = { ...getMock(id), ...patch, updated_at: new Date().toISOString() }
+    writeStored(mockPrefix + id, data)
+    return data
+  }
+  return request(`/api/analyses/${pathId(id)}`, { method: 'PATCH', body: patch })
+}
+
+export async function deleteAnalysis(id) {
+  if (isMock(id)) localStorage.removeItem(mockPrefix + id)
+  else await request(`/api/analyses/${pathId(id)}`, { method: 'DELETE' })
+}
+
+export async function generateDeliverables(id) {
+  if (isMock(id)) {
+    const data = getMock(id)
+    const checklist = generateLocalDeliverables(data)
+    return updateProject(id, { checklist })
+  }
+  return request(`/api/analyses/${pathId(id)}/deliverables`, { method: 'POST' })
+}
+
+export async function downloadPdf({ analysis_id: id, project_name: projectName }) {
+  const local = isMock(id) ? getMock(id) : null
+  const path = local ? '/api/example/export.pdf' : `/api/analyses/${pathId(id)}/export.pdf`
+  const response = await fetch(baseUrl + path, local
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(local) }
+    : { cache: 'no-store' })
+  if (!response.ok) throw new Error('Could not generate the PDF. Check the analysis service and try again.')
+  const pdf = await response.blob()
+  if ((await pdf.slice(0, 5).text()) !== '%PDF-') {
+    throw new Error('The analysis service returned an invalid PDF.')
+  }
+  const filename = response.headers.get('content-disposition')?.match(/filename="([\w-]+\.pdf)"/i)?.[1]
+  return { blob: pdf, filename: filename || pdfFilename(local?.project_name ?? projectName) }
+}

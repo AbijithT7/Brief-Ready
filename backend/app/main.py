@@ -9,6 +9,7 @@ from .api import analyses, errors, health
 from .config import Settings
 from .database import create_database_engine
 from .models import Base
+from .migrations import migrate
 from .middleware import RequestSizeLimitMiddleware
 from .services.rate_limit import AnalysisRateLimiter
 
@@ -21,6 +22,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = create_database_engine(settings.database_url)
         try:
             Base.metadata.create_all(engine)
+            migrate(engine)
             app.state.engine = engine
             yield
         finally:

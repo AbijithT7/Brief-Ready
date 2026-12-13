@@ -1,10 +1,12 @@
 import re
 from unicodedata import normalize
+from uuid import uuid4
 
 from ..enums import ItemStatus, QuestionPriority
 from ..models import Analysis, ClarificationQuestion, ExtractedItem, VagueTerm
 from ..schemas.analysis import AnalysisRequest
 from ..schemas.extraction import DraftItem, DraftVagueTerm, GeminiExtraction
+from .deliverables import generate as generate_deliverables, is_exclusion
 from .evidence import Evidence, EvidenceIndex, is_tentative
 from .scope import (
     QuestionCandidate, add_estimate_quantity, add_scope_gaps, missing_is_essential,
@@ -49,6 +51,7 @@ _PROPOSED_SOLUTION = re.compile(
 _GENERIC_QUESTION = re.compile(
     r"(?:(?:can|could|would) you (?:please )?|please )?(?:clarify(?: (?:this|that|the scope))?|"
     r"(?:give|provide|share) (?:some |any )?(?:more )?(?:details|information))"
+    r"|what (?:are the acceptance criteria|should we know)"
 )
 _PLACEHOLDER_VALUE = re.compile(
     r"(?:important|needed|necessary|required|relevant|available|set|defined|confirmed|"
@@ -141,7 +144,7 @@ def _content_words(text: str) -> set[str]:
     return {_WORD_EQUIVALENTS.get(word, word) for word in words} - _SUGGESTION_STOP_WORDS
 
 
-def _excluded_terms(source: EvidenceIndex) -> list[set[str]]:
+def _exclusion_spans(source: EvidenceIndex) -> list[tuple[set[str], Evidence]]:
     exclusions = []
     for pattern in (_EXCLUSION, _EXCLUSION_SUFFIX):
         for match in pattern.finditer(source.source):
@@ -151,7 +154,7 @@ def _excluded_terms(source: EvidenceIndex) -> list[set[str]]:
             for term in re.split(r"\b(?:and|or)\b", match["term"], flags=re.I):
                 words = _content_words(term) - _EXCLUSION_FILLER
                 if words:
-                    exclusions.append(words)
+                    exclusions.append((words, evidence))
     return exclusions
 
 
@@ -245,6 +248,7 @@ def _verified_item(
         # does not verify a model paraphrase, particularly its polarity or numbers.
         description = evidence.quote
     return ExtractedItem(
+        id=uuid4(),
         category=draft.category,
         original_description=description,
         status=status,
@@ -262,13 +266,29 @@ def _verified_items(
         return [] if item is None else [item]
 
     statements = source.statements(evidence)
+    if draft.category in {"requirement", "feature", "deliverable", "design", "content", "preference"}:
+        statements = [
+            part for statement in statements for part in _split_feature_list(statement, source)
+        ]
     flags = [_has_open_language(span.quote) for span in statements]
-    if len(statements) < 2 or not any(flags) or all(flags):
+    coordinated = len(statements) > len(source.statements(evidence))
+    if len(statements) < 2 or (not coordinated and (not any(flags) or all(flags))):
         return [item]
 
     split = []
+    prior_open = False
+    previous = None
     for span, provisional in zip(statements, flags, strict=True):
-        statement = draft.model_copy(update={"status": "unclear" if provisional else "confirmed"})
+        new_request = bool(_REQUEST_ACTION.match(span.quote) or _FEATURE_LIST.match(span.quote))
+        if previous and re.search(r"[.!?;\n]", previous.quote[-1:]):
+            prior_open = False
+        provisional = provisional or (coordinated and prior_open and not new_request)
+        prior_open = provisional
+        previous = span
+        status = "unclear" if provisional else draft.status
+        if any(flags) and not provisional and new_request:
+            status = "confirmed"
+        statement = draft.model_copy(update={"status": status})
         verified = _verified_item(statement, span, False, source)
         if verified is not None:
             if provisional:
@@ -277,6 +297,56 @@ def _verified_items(
                 verified.original_description = _confirmed_summary(verified.original_description)
             split.append(verified)
     return split or [item]
+
+
+_REQUEST_ACTION = re.compile(
+    r"^(?:(?:we|you) (?:need|want|must|should) (?:to )?)?"
+    r"(?:build|add|include|implement|provide|support|enable|integrate|create|deliver|configure|"
+    r"accept|design|develop|need)\b", re.I,
+)
+_FEATURE_LIST = re.compile(
+    r"^(?:(?:please\s+)?(?:build|add|include|implement|provide|support|enable|integrate|create|"
+    r"deliver|configure|accept|design|develop)|(?:we|you|i)\s+(?:need|want)(?:\s+to)?|"
+    r"(?:the\s+)?(?:website|site|app|portal|system|platform)\s+(?:must|should|will)\s+(?:have|include|support))"
+    r"\s+[^;\n]+",
+    re.I,
+)
+_LIST_SEPARATOR = re.compile(r",\s*(?:(?:and|but)\s+)?|\s+(?:and|but)\s+", re.I)
+_OPTIONAL_LIST = re.compile(r"^(?:maybe|perhaps|ideally|preferably)\s+(?:use|add|include|support)\s+", re.I)
+_UNSPLITTABLE = re.compile(
+    r"\b(?:if|unless|only|without|either|between|both|from|across|within|together|for each|"
+    r"with (?:the )?(?:columns|fields|headers))\b|\d|[():]",
+    re.I,
+)
+
+
+def _split_feature_list(span: Evidence, source: EvidenceIndex) -> list[Evidence]:
+    """Split explicit lists while retaining every original character offset."""
+    text = span.quote
+    optional = _OPTIONAL_LIST.match(text)
+    if not (optional or _FEATURE_LIST.match(text) or _REQUEST_ACTION.match(text)) or _UNSPLITTABLE.search(text):
+        return [span]
+    if is_exclusion_text(text):
+        return [span]
+    separators = list(_LIST_SEPARATOR.finditer(text))
+    if not separators:
+        return [span]
+    # Bare pairs can name one capability ("terms and conditions"). Split pairs
+    # only when the second phrase clearly starts a separate request or choice.
+    if len(separators) == 1 and "," not in text:
+        tail = text[separators[0].end():]
+        if not (_REQUEST_ACTION.match(tail) or _has_open_language(tail)
+                or re.match(r"(?:an?|the)\s+\w+", tail, re.I)):
+            return [span]
+    bounds = zip([0, *(m.end() for m in separators)], [*(m.start() for m in separators), len(text)])
+    return [
+        Evidence(source.source[span.start + left:span.start + right], span.start + left, span.start + right)
+        for left, right in bounds if left < right
+    ]
+
+
+def is_exclusion_text(text: str) -> bool:
+    return bool(re.search(r"\b(?:do not|don't|exclude|skip|omit|out of scope|not required|no)\b", text, re.I))
 
 
 def _confirmed_summary(statement: str) -> str:
@@ -305,21 +375,125 @@ def _open_summary(statement: str, context: str) -> str:
     return f"{subject[:1].upper()}{subject[1:]} is the preferred {noun}, pending confirmation."
 
 
+_METRIC_QUANTIFIER = re.compile(
+    r"(?:\bby\s+[\w\s-]{1,25}\s+we\s+mean\b|\bwithin\s+\d+|\bunder\s+\d+|\bbelow\s+\d+|"
+    r"\b(?:less|more)\s+than\s+\d+|\bp\d{2}\b|\d+\s*(?:ms|s|sec|seconds?|minutes?|px|%|fps|kb|mb|gb)\b|"
+    r"\bwcag\s*(?:a|aa|aaa)?\b|\b\d+(?:\.\d+)?\s*(?:second|sec|ms)\b)",
+    re.I,
+)
+_NEGATED_VAGUE = re.compile(
+    r"\b(?:no|not|without|don['’]t\s+(?:want|need)|never|avoid|skip|exclude)\s+(?:any\s+)?$",
+    re.I,
+)
+_VAGUE_CONCEPT_GROUP = {
+    "modern": "visual_style",
+    "premium": "visual_style",
+    "minimalist": "visual_style",
+    "luxury": "visual_style",
+    "luxurious": "visual_style",
+    "elevated": "visual_style",
+    "editorial": "visual_style",
+    "polished": "visual_style",
+    "sleek": "visual_style",
+    "simple": "simplicity",
+    "smooth animations": "motion",
+    "smooth transitions": "motion",
+    "animations": "motion",
+    "smooth": "motion",
+    "fast loading": "performance",
+    "quick loading": "performance",
+    "loads fast": "performance",
+    "high performance": "performance",
+    "performant": "performance",
+    "lightweight": "performance",
+    "snappy": "performance",
+    "fast": "performance",
+    "quick": "performance",
+    "mobile friendliness": "mobile_ux",
+    "mobile friendly": "mobile_ux",
+    "mobile first": "mobile_ux",
+    "responsive": "mobile_ux",
+    "user friendly": "usability",
+    "intuitive": "usability",
+    "easy to use": "usability",
+    "easy to navigate": "usability",
+    "asap": "timeline",
+    "as soon as possible": "timeline",
+    "flexible budget": "budget",
+    "flexible budgets": "budget",
+    "professional photography": "photography",
+    "high quality": "quality",
+}
+
+_VAGUE_REASONS = {
+    "visual_style": "The visual direction has no reference design or agreed brand criteria.",
+    "motion": "The interactions, timing and reduced-motion behavior are unspecified.",
+    "performance": "There is no measurable target with agreed test conditions.",
+    "mobile_ux": "The client has not specified which devices or user flows must be supported.",
+    "timeline": "Urgency gives the team no date to plan against.",
+    "budget": "There is no spending cap or agreed process for approving additional cost.",
+    "photography": "The number of shots, style and responsibility for supplying them are unspecified.",
+    "quality": "The brief does not state what the client will use to accept this work.",
+}
+
+
+def _targeted_vague_question(phrase_key: str, term_quote: str) -> str:
+    concept = _VAGUE_CONCEPT_GROUP.get(phrase_key)
+    if concept == "visual_style":
+        return f"Which reference sites, brand guidelines, or layout examples define the “{term_quote}” aesthetic?"
+    if concept == "motion":
+        return f"Which page elements should use “{term_quote}”, what triggers them, and are reduced-motion limits required?"
+    if concept == "performance":
+        return f"What measurable page-load time or performance threshold defines “{term_quote}”?"
+    if concept == "mobile_ux":
+        return f"Which user flows and viewport breakpoints must “{term_quote}” support on phones?"
+    if concept == "usability":
+        return f"Which key tasks must users complete unaided for the experience to be “{term_quote}”?"
+    if concept == "timeline":
+        return "What exact calendar launch date or milestone deadline should we plan against?"
+    if concept == "budget":
+        return "What budget range should we estimate against, and who approves spending above it?"
+    if concept == "photography":
+        return "Who will supply the photography, and what shot list and visual references should they follow?"
+    if concept == "simplicity":
+        return "Which features, steps, or navigation choices should be kept to a minimum?"
+    return f"What concrete criteria or measurable target should define “{term_quote}”?"
+
+
+def _is_proper_noun_phrase(source_text: str, span: Evidence) -> bool:
+    """Skip capitalized words embedded in multi-word proper nouns (e.g. Simple Mail Transfer Protocol)."""
+    if not span.quote[:1].isupper() or span.quote.isupper():
+        return False
+    after = source_text[span.end:span.end + 24]
+    before = source_text[max(0, span.start - 24):span.start]
+    return bool(re.match(r"^\s+[A-Z][a-z]+", after) or re.search(r"[A-Z][a-z]+\s+$", before))
+
+
 def _verified_vague_terms(drafts: list[DraftVagueTerm], source: EvidenceIndex) -> list[VagueTerm]:
-    if not drafts:
-        return []
     candidates = find_subjective_phrases(source.source)
     terms: dict[int, VagueTerm] = {}
+    covered_sentences: set[tuple[int, int]] = set()
+    covered_concepts: set[tuple[tuple[int, int], str]] = set()
+
     for draft in drafts:
         key = subjective_phrase_key(draft.term)
-        matches = candidates.get(key)
-        if not matches:
-            continue
         context = source.find(draft.context, whole_tokens=True)
         if context is None or source.is_directive(context):
             continue
+        matches = candidates.get(key)
+        if not matches:
+            if not draft.reason or key in {"portal", "dashboard", "integrations", "systems"}:
+                continue
+            literal = re.compile(r"(?<!\w)" + re.escape(draft.term) + r"(?!\w)", re.I)
+            matches = [
+                Evidence(match.group(), context.start + match.start(), context.start + match.end())
+                for match in literal.finditer(context.quote)
+            ]
+        sentence = source.statement_context(context)
         if len(matches) > 1 and subjective_phrase_key(context.quote) == key:
             continue  # With multiple occurrences, the bare term cannot identify a context.
+        if re.search(r"\bby\s+" + re.escape(draft.term) + r"\s+we\s+mean\b", sentence.quote, re.I):
+            continue
         if _unsupported_year(draft.question, context.quote) or _unsupported_numbers(
             draft.question, context.quote
         ):
@@ -328,10 +502,65 @@ def _verified_vague_terms(drafts: list[DraftVagueTerm], source: EvidenceIndex) -
             if term.start < context.start:
                 continue
             if term.end <= context.end and term.start not in terms:
+                if _NEGATED_VAGUE.search(source.source[sentence.start:term.start]):
+                    continue
+                concept = _VAGUE_CONCEPT_GROUP.get(key, key)
                 terms[term.start] = VagueTerm(
-                    term=term.quote, context=context.quote, question=draft.question
+                    term=term.quote, context=context.quote, question=draft.question,
+                    start_offset=term.start, end_offset=term.end,
+                    reason=draft.reason or _VAGUE_REASONS.get(concept),
                 )
+                covered_sentences.add((sentence.start, sentence.end))
+                concept = _VAGUE_CONCEPT_GROUP.get(key, key)
+                covered_concepts.add(((sentence.start, sentence.end), concept))
             break
+
+    # Contextual fallback: detect unaddressed subjective phrases missed by the provider.
+    all_matches = sorted(
+        ((key, span) for key, spans in candidates.items() for span in spans),
+        key=lambda pair: (pair[1].start, -(pair[1].end - pair[1].start)),
+    )
+    occupied_spans: list[tuple[int, int]] = [(s, s + len(t.term)) for s, t in terms.items()]
+    for key, span in all_matches:
+        if source.is_directive(span):
+            continue
+        if any(s < span.end and span.start < e for s, e in occupied_spans):
+            continue
+        if _is_proper_noun_phrase(source.source, span):
+            continue
+        sentence = source.statement_context(span)
+        sent_key = (sentence.start, sentence.end)
+        concept = _VAGUE_CONCEPT_GROUP.get(key, key)
+        if (sent_key, concept) in covered_concepts:
+            continue
+        prefix = source.source[sentence.start:span.start]
+        if _NEGATED_VAGUE.search(prefix):
+            continue
+        if _METRIC_QUANTIFIER.search(re.split(r"\band\b|\bbut\b", source.source[span.end:sentence.end], maxsplit=1)[0]):
+            continue
+        # Check definition statements anywhere in the brief ("By <term> we mean ... <metric>").
+        definition = re.search(
+            rf"\bby\s+{re.escape(span.quote)}\s+we\s+mean\b[^.!?\n]*",
+            source.source,
+            re.I,
+        )
+        if definition and _METRIC_QUANTIFIER.search(definition.group(0)):
+            continue
+        # Avoid breaking sentences that the provider explicitly handled with a single combined term.
+        if sent_key in covered_sentences and concept == "visual_style":
+            continue
+        ctx_quote = sentence.quote.strip()
+        if not ctx_quote:
+            continue
+        terms[span.start] = VagueTerm(
+            term=span.quote,
+            context=ctx_quote,
+            question=_targeted_vague_question(key, span.quote),
+            start_offset=span.start, end_offset=span.end, reason=_VAGUE_REASONS.get(concept),
+        )
+        occupied_spans.append((span.start, span.end))
+        covered_concepts.add((sent_key, concept))
+
     return [terms[start] for start in sorted(terms)]
 
 
@@ -366,6 +595,9 @@ def _fallback_question(
     elif is_tentative(item.evidence_quote):
         wording = f"Should we include “{topic}” in the agreed scope or leave it as an option?"
         impact = QuestionPriority.P4
+    elif item.category == "preference":
+        wording = f"Should {topic} be included in the initial scope?"
+        impact = QuestionPriority.P4
     elif _OPEN_VALUE.search(item.evidence_quote):
         wording = f"What value should we use for “{topic}”?"
         impact = QuestionPriority.P1 if requests_estimate(source.source) else QuestionPriority.P2
@@ -377,9 +609,19 @@ def _fallback_question(
     return ClarificationQuestion(question=wording, priority=min(priority or impact, impact), related_item=item)
 
 
-def _question_target(items: list[ExtractedItem | None]) -> ExtractedItem | None:
+def _question_target(items: list[ExtractedItem | None], decision: str) -> ExtractedItem | None:
     present = [item for item in items if item is not None]
-    return next((item for item in present if item.status == ItemStatus.unclear), present[0] if present else None)
+    if len(present) <= 1:
+        return next(iter(present), None)
+    words = _content_words(decision)
+    ranked = sorted(
+        [(len(words & _content_words(item.description)), item) for item in present],
+        key=lambda pair: pair[0], reverse=True,
+    )
+    if ranked[0][0] > ranked[1][0]:
+        return ranked[0][1]
+    unresolved = [item for item in present if item.status == ItemStatus.unclear]
+    return unresolved[0] if len(unresolved) == 1 else None
 
 
 def _question_candidates(
@@ -387,17 +629,19 @@ def _question_candidates(
 ) -> list[QuestionCandidate]:
     candidates = []
     for record, group in zip(draft.items, item_groups, strict=True):
-        item = _question_target(group)
-        if item is not None:
-            candidates.extend((question, item) for question in record.questions)
+        if any(item is not None for item in group):
+            candidates.extend(
+                (question, _question_target(group, question.decision + " " + question.question))
+                for question in record.questions
+            )
     for general in draft.questions:
         index = general.related_item_index
         if index is None:
             candidates.append((general, None))
         else:
-            item = _question_target(item_groups[index])
-            if item is not None:
-                candidates.append((general, item))
+            group = item_groups[index]
+            if any(item is not None for item in group):
+                candidates.append((general, _question_target(group, general.decision + " " + general.question)))
     return candidates
 
 
@@ -498,6 +742,7 @@ def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysi
     item_groups: list[list[ExtractedItem | None]] = []
     saved_spans: dict[tuple[str, Evidence], ExtractedItem] = {}
     conflict_groups = {}
+    exclusions = _exclusion_spans(source)
     for index, (record, anchor) in enumerate(zip(draft.items, anchors, strict=True)):
         if index in superseded:
             item_groups.append([])
@@ -513,7 +758,16 @@ def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysi
                 # Two alternative values in one clause can display the same original
                 # wording. Keep one row and retain both drafts' question links.
                 span = Evidence(item.evidence_quote, item.start_offset, item.end_offset)
-                saved = saved_spans.setdefault((record.category, span), item)
+                if item.status == ItemStatus.confirmed and not is_exclusion(item) and item.category in {
+                    "feature", "requirement", "deliverable",
+                }:
+                    subject = _content_words(item.evidence_quote) - _EXCLUSION_FILLER
+                    excluded = next((quote for words, quote in exclusions
+                                     if words == subject and quote != span), None)
+                    if excluded is not None:
+                        item.status = ItemStatus.unclear
+                        conflict_groups[item] = frozenset({span, excluded})
+                saved = saved_spans.setdefault((item.category, span), item)
                 if item.status == ItemStatus.unclear:
                     saved.status = ItemStatus.unclear
                 item = saved
@@ -543,28 +797,75 @@ def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysi
     }
     stated_words = [_content_words(item.description) for item in review_items]
     source_words = _content_words(source.source)
-    exclusions = _excluded_terms(source)
     for suggestion in draft.suggestions:
         key = _text_key(suggestion.description)
         proposal = key.removeprefix("consider ").removeprefix("optionally ")
         proposal_words = _content_words(proposal)
         temporal = suggestion.category in {"deadline", "timeline"}
         if (key in stated or proposal in stated or (proposal_words and proposal_words <= source_words)
-                or any(excluded <= proposal_words for excluded in exclusions)
+                or any(excluded <= proposal_words for excluded, _ in exclusions)
                 or any(proposal_words and proposal_words <= words for words in stated_words)):
             continue
         if _unsupported_year(suggestion.description, source.source, temporal=temporal):
             continue
         suggestions.append(ExtractedItem(
+            id=uuid4(),
             category=suggestion.category, original_description=suggestion.description,
             status=ItemStatus.suggested,
         ))
         stated.add(key)
         stated_words.append(proposal_words)
-    return Analysis(
+    vague_terms = _verified_vague_terms(draft.vague_terms, source)
+    questions = _questions(candidates, review_items, source, conflict_groups)
+    _ensure_vague_term_questions(vague_terms, review_items, questions, source)
+    analysis = Analysis(
+        analysis_id=uuid4(),
         project_name=request.project_name,
         source_text=request.source_text,
         items=review_items + suggestions,
-        vague_terms=_verified_vague_terms(draft.vague_terms, source),
-        questions=_questions(candidates, review_items, source, conflict_groups),
+        vague_terms=vague_terms,
+        questions=questions,
     )
+    analysis.checklist = generate_deliverables(analysis)
+    return analysis
+
+
+def _ensure_vague_term_questions(
+    vague_terms: list[VagueTerm],
+    items: list[ExtractedItem],
+    questions: list[ClarificationQuestion],
+    source: EvidenceIndex,
+) -> None:
+    """Guarantee every verified vague term is backed by a targeted clarification question without duplicates."""
+    for term in vague_terms:
+        term_key = subjective_phrase_key(term.term)
+        concept = _VAGUE_CONCEPT_GROUP.get(term_key, term_key)
+        matches = [
+            item for item in items
+            if item.start_offset is not None
+            and item.start_offset <= term.start_offset < term.end_offset <= item.end_offset
+            and item.status in {ItemStatus.confirmed, ItemStatus.unclear}
+            and item.category != "exclusion"
+        ]
+        item = min(matches, key=lambda candidate: len(candidate.evidence_quote), default=None)
+        wording = _text_key(term.question)
+        question = next((
+            q for q in questions
+            if _text_key(q.question) == wording
+            or (item is not None and q.related_item is item
+                and term_key in subjective_phrase_key(q.question))
+        ), None)
+        if question is None:
+            priority = {
+                "budget": QuestionPriority.P1,
+                "timeline": QuestionPriority.P2,
+                "photography": QuestionPriority.P2,
+            }.get(concept, QuestionPriority.P3)
+            question = ClarificationQuestion(question=term.question, priority=priority, related_item=item)
+            questions.append(question)
+        elif question.related_item is None:
+            question.related_item = item
+        if question.id is None:
+            question.id = uuid4()
+        term.question = question.question
+        term.clarification_id = str(question.id)
