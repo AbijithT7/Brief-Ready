@@ -77,3 +77,28 @@ def test_non_render_and_invalid_forwarded_headers_fall_back_to_peer():
 def test_render_mode_is_detected_from_render_environment(monkeypatch):
     monkeypatch.setenv("RENDER", "true")
     assert Settings(_env_file=None).render is True
+
+
+def test_vercel_mode_forwarded_client_and_cors_origins(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("CORS_ORIGINS", "https://briefready.vercel.app/, http://localhost:5173")
+    settings = Settings(_env_file=None)
+    assert settings.vercel is True
+    assert settings.cors_origins == ["https://briefready.vercel.app", "http://localhost:5173"]
+
+    app = FastAPI()
+    app.state.settings = settings
+    req = Request({
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/analyse",
+        "raw_path": b"/api/analyse",
+        "query_string": b"",
+        "headers": [(b"x-forwarded-for", b"203.0.113.9, 198.51.100.42")],
+        "client": None,
+        "server": ("briefready-api.vercel.app", 443),
+        "app": app,
+    })
+    assert client_identifier(req) == "198.51.100.42"

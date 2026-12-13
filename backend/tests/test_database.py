@@ -126,3 +126,17 @@ def test_inferred_statuses_cannot_carry_source_evidence(client: TestClient, stat
         session.add(Analysis(project_name="Website", source_text="Build a page", items=[item]))
         with pytest.raises(IntegrityError, match="inferred_item_has_no_evidence"):
             session.commit()
+
+
+def test_vercel_postgres_engine_uses_null_pool(monkeypatch):
+    from unittest.mock import patch
+    from sqlalchemy.pool import NullPool
+    from app.database import create_database_engine
+
+    monkeypatch.setenv("VERCEL", "1")
+    with patch("app.database.create_engine") as mocked_create:
+        create_database_engine("postgresql://user:pass@ep-demo-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require")
+    url, options = mocked_create.call_args[0][0], mocked_create.call_args[1]
+    assert url.drivername == "postgresql+psycopg"
+    assert options["poolclass"] is NullPool
+    assert options["pool_pre_ping"] is True

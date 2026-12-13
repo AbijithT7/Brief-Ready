@@ -120,12 +120,13 @@ After installing dependencies and configuring `backend/.env` and `frontend/.env.
 | `ADAPTION_API_KEY` | *(unset)* | Adaption Labs API key (required when provider is `adaption`) |
 | `ADAPTION_MODEL` | `deepseek-v4-flash` | Adaption hosted model ID (see [`docs/providers.md`](docs/providers.md)) |
 | `ADAPTION_TIMEOUT_SECONDS` | `45` | Adaption request timeout in seconds |
-| `CORS_ORIGINS` | Localhost ports `5173`, `5187`, `3000` | JSON array of allowed frontend origins |
+| `CORS_ORIGINS` | Localhost ports `5173`, `5187`, `3000` | JSON array or comma-separated list of allowed frontend origins |
 | `MAX_CONVERSATION_LENGTH` | `100000` | Maximum `source_text` length in characters |
 | `MAX_REQUEST_BYTES` | `1048576` | Maximum HTTP request body size in bytes before JSON parsing |
 | `ANALYSIS_RATE_LIMIT` | `10` | Maximum analysis creation requests per client IP per window |
 | `ANALYSIS_RATE_WINDOW_SECONDS` | `60` | Sliding rate-limit window duration in seconds |
 | `RENDER` | `false` | Enables forwarded IP trust (`X-Forwarded-For`) behind Render proxy |
+| `VERCEL` | `false` *(auto `1` on Vercel)* | Enables serverless `NullPool` for PostgreSQL and forwarded IP trust behind Vercel |
 
 ### Frontend (`frontend/.env.local`, see [`frontend/.env.example`](frontend/.env.example))
 
@@ -164,7 +165,7 @@ From `backend/`:
 .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
 ```
 
-- Verified: **260 passed** using temporary SQLite databases and mocked provider HTTP transports.
+- Verified: **264 passed** using temporary SQLite databases and mocked provider HTTP transports.
 - Optional live provider evaluation (requires live keys in `backend/.env` and incurs API usage):
 
 ```powershell
@@ -186,6 +187,18 @@ npm run test:e2e
 - `npm run test:e2e` (`playwright test`): **12 passed** across desktop, mobile, and API-mode projects (including PDF export and real SQLite database persistence via `backend/tests/browser_server.py`). Requires Playwright Chromium (`npx playwright install chromium`) or `PLAYWRIGHT_CHANNEL=chrome`.
 
 ## Deployment instructions
+
+### Vercel (two projects: FastAPI backend + Vite frontend + Neon PostgreSQL)
+
+1. **Backend project**
+   - **Root Directory:** `backend`
+   - **Framework Preset:** `FastAPI` (detected from `requirements.txt` and `app/main.py`; Python pinned via [`backend/.python-version`](backend/.python-version); [`backend/vercel.json`](backend/vercel.json) sets `maxDuration: 60` and bundles `app/assets/**` for PDF exports)
+   - **Environment Variables:** `DATABASE_URL` (Neon pooled URL with `?sslmode=require`), `EXTRACTION_PROVIDER` (`gemini` or `adaption`), matching `*_API_KEY` and `*_MODEL`, and `CORS_ORIGINS` (set to your deployed frontend Vercel URL once created).
+2. **Frontend project**
+   - **Root Directory:** `frontend`
+   - **Framework Preset:** `Vite` (`npm run build`, Output Directory: `dist`; [`frontend/vercel.json`](frontend/vercel.json) rewrites all routes to `/index.html` for SPA routing)
+   - **Environment Variables:** `VITE_DATA_MODE=api` and `VITE_API_BASE_URL=https://<your-backend-project>.vercel.app`.
+   - After deploying the frontend, add its exact `https://...` origin to `CORS_ORIGINS` on the backend project and redeploy the backend.
 
 ### Backend (Render)
 

@@ -1,8 +1,9 @@
+import json
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -26,7 +27,8 @@ class Settings(BaseSettings):
     analysis_rate_limit: int = Field(default=10, gt=0)
     analysis_rate_window_seconds: int = Field(default=60, gt=0)
     render: bool = False
-    cors_origins: list[str] = [
+    vercel: bool = False
+    cors_origins: Annotated[list[str], NoDecode] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:5187",
@@ -34,6 +36,21 @@ class Settings(BaseSettings):
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     ]
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, value: object) -> object:
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return []
+            if raw.startswith("["):
+                value = json.loads(raw)
+            else:
+                value = [part for part in raw.split(",") if part.strip()]
+        if isinstance(value, list):
+            return [str(origin).strip().rstrip("/") for origin in value if str(origin).strip()]
+        return value
 
     @field_validator("extraction_provider", mode="before")
     @classmethod

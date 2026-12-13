@@ -10,11 +10,12 @@ from fastapi import Request
 def client_identifier(request: Request) -> str:
     client = request.client
     peer = client.host if client else "unknown"
-    if not request.app.state.settings.render:
+    settings = request.app.state.settings
+    if not (settings.render or settings.vercel):
         return peer
 
     try:
-        if not ip_address(peer).is_private:
+        if not (peer == "unknown" and settings.vercel) and not ip_address(peer).is_private:
             return peer
     except ValueError:
         return peer

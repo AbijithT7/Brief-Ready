@@ -1,11 +1,12 @@
 from collections.abc import Iterator
+import os
 from sqlite3 import Connection
 
 from fastapi import Request
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
 
 
 def _normalize_database_url(database_url: str) -> str:
@@ -28,6 +29,9 @@ def create_database_engine(database_url: str) -> Engine:
             options["poolclass"] = StaticPool
     else:
         options["pool_pre_ping"] = True
+        # Avoid holding pooled PostgreSQL sockets across frozen Vercel serverless invocations.
+        if os.environ.get("VERCEL"):
+            options["poolclass"] = NullPool
     engine = create_engine(url, **options)
 
     if sqlite:
