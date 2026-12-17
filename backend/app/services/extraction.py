@@ -7,7 +7,7 @@ from ..models import Analysis, ClarificationQuestion, ExtractedItem, VagueTerm
 from ..schemas.analysis import AnalysisRequest
 from ..schemas.extraction import DraftItem, DraftVagueTerm, GeminiExtraction
 from .deliverables import generate as generate_deliverables, is_exclusion
-from .evidence import Evidence, EvidenceIndex, is_tentative
+from .evidence import Evidence, EvidenceIndex, is_directive_text, is_tentative
 from .scope import (
     QuestionCandidate, add_estimate_quantity, add_scope_gaps, missing_is_essential,
     missing_question_is_essential, requests_estimate,
@@ -85,13 +85,83 @@ _EXCLUSION_FILLER = {
     "provide", "support", "use", "want", "any", "to",
 }
 _REVISION_CUE = re.compile(
-    r"\b(?:actually|instead|rather than|no longer|not anymore|scratch that|"
-    r"replace|replaced|switch to|switched to|change to|changed to)\b",
+    r"\b(?:actually|instead|rather than|no longer|not anymore|scratch that|forget that|disregard that|"
+    r"replace|replaced|replacing|switch(?:ed|ing)?\s+(?:from|to)|chang(?:e|ed|ing)\s+(?:from|to)|"
+    r"mov(?:e|ed|ing)\s+(?:from|to)|swap(?:ped|ping)?)\b",
     re.I,
 )
+_STRONG_REVISION_CUE = re.compile(
+    r"\b(?:instead|rather than|no longer|not anymore|scratch that|forget that|disregard that|"
+    r"replace|replaced|replacing|switch(?:ed|ing)?\s+(?:from|to)|chang(?:e|ed|ing)\s+(?:from|to)|"
+    r"mov(?:e|ed|ing)\s+(?:from|to)|swap(?:ped|ping)?)\b",
+    re.I,
+)
+_ADDITIVE_CUE = re.compile(
+    r"\b(?:also|as well|too|plus|in addition|another|along with|add|include)\b",
+    re.I,
+)
+_VAGUE_REPLACEMENT = re.compile(
+    r"\b(?:something else|another (?:one|option|provider|tool|service|platform|system|vendor|way|choice)|"
+    r"a different (?:one|option|provider|tool|service|platform|system|vendor|way)|"
+    r"different (?:provider|tool|option)|other (?:option|provider))\b",
+    re.I,
+)
+_BINARY_REPLACEMENT_PATTERNS = (
+    re.compile(r"\breplac(?:e|ed|ing)\s+(?P<old>.+?)\s+(?:with|by)\s+(?P<new>.+?)(?:[.!?;\n]|$)", re.I),
+    re.compile(r"\bswitch(?:ed|ing)?\s+from\s+(?P<old>.+?)\s+to\s+(?P<new>.+?)(?:[.!?;\n]|$)", re.I),
+    re.compile(r"\bchang(?:e|ed|ing)\s+from\s+(?P<old>.+?)\s+to\s+(?P<new>.+?)(?:[.!?;\n]|$)", re.I),
+    re.compile(r"\bmov(?:e|ed|ing)\s+from\s+(?P<old>.+?)\s+to\s+(?P<new>.+?)(?:[.!?;\n]|$)", re.I),
+    re.compile(r"\bswap(?:ped|ping)?\s+(?P<old>.+?)\s+(?:for|with|to)\s+(?P<new>.+?)(?:[.!?;\n]|$)", re.I),
+    re.compile(r"(?P<new>.+?)\s+(?:instead of|rather than)\s+(?P<old>.+?)(?:[.!?;\n]|$)", re.I),
+)
+_EXCLUSION_REVISION_CUE = re.compile(
+    r"\b(?:actually|instead|no longer|not anymore|scratch|forget|drop|remove|skip|omit|exclude)\b",
+    re.I,
+)
+_EXCLUSIVE_DOMAINS = {
+    "payment_provider": {
+        "stripe", "razorpay", "paypal", "square", "braintree", "adyen",
+        "paytm", "cashfree", "mollie", "klarna", "paddle",
+    },
+    "cms": {
+        "wordpress", "webflow", "shopify", "wix", "squarespace", "drupal",
+        "ghost", "contentful", "sanity", "strapi",
+    },
+    "auth_provider": {"auth0", "cognito", "okta", "clerk"},
+    "hosting": {"vercel", "netlify", "heroku", "aws", "gcp", "azure", "render", "railway"},
+    "database": {"postgresql", "postgres", "mysql", "sqlite", "mongodb", "dynamodb", "firestore"},
+    "email_service": {"sendgrid", "mailgun", "postmark", "ses", "resend", "mailchimp"},
+}
+_CONCRETE_VISUAL_OR_CONFIG_SUBJECTS = {
+    "logo", "header", "footer", "font", "palette", "theme", "calendar", "gallery",
+    "checkout", "domain", "currency", "timezone", "language", "headline", "tagline",
+}
+_COLOR_MODIFIERS = {
+    "red", "blue", "green", "yellow", "black", "white", "navy", "gold",
+    "silver", "orange", "purple", "pink", "grey", "gray", "dark", "light",
+}
+_GENERIC_TERMINOLOGY = {
+    "page", "pages", "site", "website", "app", "application", "system", "portal",
+    "platform", "tool", "tools", "service", "services", "feature", "features",
+    "requirement", "requirements", "deliverable", "deliverables", "section", "sections",
+    "module", "modules", "component", "components", "screen", "screens", "view", "views",
+    "form", "forms", "item", "items", "thing", "things", "option", "options",
+    "part", "parts", "work", "project", "data", "user", "users", "client", "clients",
+    "admin", "support", "design", "content", "text", "copy", "info", "information",
+    "detail", "details", "process", "flow", "workflow", "list", "integration",
+    "integrations", "layout", "experience", "interface", "capability", "capabilities",
+    "provider", "providers", "payment", "payments", "use", "make", "set", "keep",
+}
+_QUALIFIER_WORDS = {
+    "pilot", "rollout", "mvp", "beta", "alpha", "phase", "subscription", "subscriptions",
+    "donation", "donations", "recurring", "one-time", "wholesale", "retail",
+    "mobile", "desktop", "admin", "customer", "customers", "internal", "public",
+}
 _REVISION_FILLER = {
-    "actually", "instead", "rather", "than", "longer", "anymore", "scratch",
-    "replace", "replaced", "switch", "switched", "change", "changed", "from", "to",
+    "actually", "instead", "rather", "than", "longer", "anymore", "scratch", "forget",
+    "disregard", "replace", "replaced", "replacing", "switch", "switched", "switching",
+    "change", "changed", "changing", "move", "moved", "moving", "swap", "swapped",
+    "swapping", "from", "to", "with", "by", "that", "let", "lets", "we", "use", "it",
 }
 _WORD_EQUIVALENTS = {
     "preserve": "keep", "retain": "keep", "maintain": "keep",
@@ -158,26 +228,352 @@ def _exclusion_spans(source: EvidenceIndex) -> list[tuple[set[str], Evidence]]:
     return exclusions
 
 
-def _superseded_records(
-    records: list[DraftItem], anchors: list[Evidence | None], source: EvidenceIndex,
-) -> set[int]:
-    superseded = set()
-    for later_index, later_anchor in enumerate(anchors):
-        if later_anchor is None:
-            continue
-        statement = source.statement_context(later_anchor)
-        if (records[later_index].status != "confirmed"
-                or _has_open_language(statement.quote)
-                or not _REVISION_CUE.search(statement.quote)):
-            continue
-        later_words = _content_words(later_anchor.quote) - _REVISION_FILLER
-        for earlier_index, earlier_anchor in enumerate(anchors):
-            if (earlier_anchor is None or earlier_anchor.start >= later_anchor.start
-                    or records[earlier_index].category != records[later_index].category):
+def _extract_binary_replacement(text: str) -> tuple[str, str] | None:
+    """Return (old_target, new_target) when a statement names both sides of a replacement."""
+    for pattern in _BINARY_REPLACEMENT_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            old = match.group("old").strip(" .!?;,")
+            new = match.group("new").strip(" .!?;,")
+            if old and new:
+                return old, new
+    return None
+
+
+def _is_revision_statement(statement_text: str) -> bool:
+    """Distinguish real revisions from additive 'actually, also...' statements."""
+    if _STRONG_REVISION_CUE.search(statement_text):
+        return True
+    if re.search(r"\bactually\b", statement_text, re.I):
+        return not _ADDITIVE_CUE.search(statement_text)
+    return False
+
+
+def _distinctive_tokens(text: str) -> set[str]:
+    words = _content_words(text) - _REVISION_FILLER - _EXCLUSION_FILLER
+    return words - _GENERIC_TERMINOLOGY
+
+
+def _domain_hits(text: str) -> dict[str, set[str]]:
+    tokens = set(re.findall(r"[a-z0-9][a-z0-9._-]*", normalize("NFKC", text).casefold()))
+    hits: dict[str, set[str]] = {}
+    for domain, entities in _EXCLUSIVE_DOMAINS.items():
+        matched = tokens & entities
+        if matched:
+            hits[domain] = matched
+    return hits
+
+
+def _qualifiers(text: str) -> set[str]:
+    tokens = set(re.findall(r"[a-z0-9-]+", normalize("NFKC", text).casefold()))
+    return tokens & _QUALIFIER_WORDS
+
+
+def _qualifiers_compatible(left: str, right: str) -> bool:
+    lq, rq = _qualifiers(left), _qualifiers(right)
+    if not lq or not rq:
+        return True
+    return lq == rq
+
+
+def _item_slot(item: ExtractedItem, text: str) -> tuple[str, str] | None:
+    """Identify a single-value decision slot when one is unambiguously present."""
+    named = _named_field(text)
+    if named:
+        return ("named", named)
+    hits = _domain_hits(text)
+    if len(hits) == 1:
+        domain, _ = next(iter(hits.items()))
+        return ("domain", domain)
+    if item.category == "budget" or re.search(r"\b(?:budget|spending cap|spending limit|price cap|cost cap)\b", text, re.I):
+        return ("slot", "budget")
+    if item.category in {"deadline", "timeline"} and (
+        _DATE_CONTEXT.search(text) or re.search(r"\b(?:launch|go live|ship|deliver|deadline|due|target date)\b", text, re.I)
+    ):
+        subject_words = _distinctive_tokens(text) - {"launch", "live", "go", "ship", "deliver", "deadline", "due", "target", "date", "by", "on", "in"}
+        # Keep distinct deliverable deadlines separate (e.g., posters vs proofs).
+        if not subject_words or any(w in _QUALIFIER_WORDS for w in subject_words):
+            return ("slot", "deadline")
+    words = _content_words(text) - _REVISION_FILLER
+    subjects = words & _CONCRETE_VISUAL_OR_CONFIG_SUBJECTS
+    if len(subjects) == 1:
+        return ("subject", next(iter(subjects)))
+    return None
+
+
+def _slot_values_conflict(left: ExtractedItem, right: ExtractedItem) -> bool:
+    left_text = left.evidence_quote or left.description
+    right_text = right.evidence_quote or right.description
+    if not _qualifiers_compatible(left_text, right_text):
+        return False
+    left_hits = _domain_hits(left_text)
+    right_hits = _domain_hits(right_text)
+    for domain in set(left_hits) & set(right_hits):
+        if left_hits[domain] != right_hits[domain]:
+            return True
+    slot_l = _item_slot(left, left_text)
+    slot_r = _item_slot(right, right_text)
+    if slot_l and slot_l == slot_r:
+        if slot_l[0] == "subject":
+            left_mods = (_content_words(left_text) - _REVISION_FILLER) & _COLOR_MODIFIERS
+            right_mods = (_content_words(right_text) - _REVISION_FILLER) & _COLOR_MODIFIERS
+            if left_mods and right_mods and left_mods != right_mods:
+                return True
+            left_nums = set(_NUMERIC_TOKEN.findall(left_text))
+            right_nums = set(_NUMERIC_TOKEN.findall(right_text))
+            if left_nums and right_nums and left_nums != right_nums:
+                return True
+            return False
+        return _text_key(left_text) != _text_key(right_text)
+    return False
+
+
+def _matches_old_target(old_phrase: str, item_text: str) -> bool:
+    old_key = _text_key(old_phrase)
+    item_key = _text_key(item_text)
+    if not old_key or not item_key:
+        return False
+    old_distinct = _distinctive_tokens(old_phrase)
+    item_distinct = _distinctive_tokens(item_text)
+    if old_distinct:
+        return old_distinct.issubset(item_distinct)
+    # Multi-word phrases made of generic words (e.g. "contact form") must match the full phrase.
+    return len(old_key.split()) >= 2 and old_key in item_key
+
+
+def _excluded_terms_in_text(text: str) -> list[set[str]]:
+    terms: list[set[str]] = []
+    for pattern in (_EXCLUSION, _EXCLUSION_SUFFIX):
+        for match in pattern.finditer(text):
+            for chunk in re.split(r"\b(?:and|or)\b", match["term"], flags=re.I):
+                words = _content_words(chunk) - _EXCLUSION_FILLER - _REVISION_FILLER
+                if words:
+                    terms.append(words)
+    return terms
+
+
+def _mark_conflict(
+    items: list[ExtractedItem],
+    conflict_groups: dict[ExtractedItem, frozenset[Evidence]],
+    conflict_type: str,
+) -> None:
+    spans = frozenset(
+        Evidence(it.evidence_quote, it.start_offset, it.end_offset)
+        for it in items
+        if it.evidence_quote and it.start_offset is not None and it.end_offset is not None
+    )
+    if len(spans) < 2:
+        return
+    merged = spans.union(*(conflict_groups.get(it, ()) for it in items))
+    quotes = [span.quote for span in sorted(merged, key=lambda s: s.start)]
+    for it in items:
+        it.status = ItemStatus.unclear
+        conflict_groups[it] = merged
+        it.revision_context = {
+            "type": conflict_type,
+            "related_quotes": [q for q in quotes if q != it.evidence_quote],
+        }
+
+
+def _omitted_superseded_quotes(
+    later: ExtractedItem,
+    later_slot: tuple[str, str] | None,
+    source: EvidenceIndex,
+) -> list[str] | None:
+    """Recover earlier source statements in the same exclusive slot when the provider omitted them."""
+    if later_slot is None or later.start_offset is None:
+        return None
+    prefix = source.source[:later.start_offset]
+    if not prefix.strip():
+        return None
+    kind, name = later_slot
+    later_text = later.evidence_quote or later.description
+    matched_quotes: list[str] = []
+    if kind == "domain":
+        entities = _EXCLUSIVE_DOMAINS.get(name, set())
+        later_hits = _domain_hits(later_text).get(name, set())
+        other_entities = entities - later_hits
+        if not other_entities:
+            return None
+        pattern = re.compile(r"\b(?:" + "|".join(re.escape(e) for e in sorted(other_entities)) + r")\b", re.I)
+        for match in pattern.finditer(prefix):
+            span = Evidence(match.group(), match.start(), match.end())
+            if source.is_directive(span):
                 continue
-            earlier_words = _content_words(earlier_anchor.quote) - _REVISION_FILLER
-            if earlier_words & later_words:
-                superseded.add(earlier_index)
+            stmt = source.statement_context(span).quote.strip()
+            if stmt and stmt not in matched_quotes:
+                matched_quotes.append(stmt)
+    elif kind == "subject":
+        later_mods = (_content_words(later_text) - _REVISION_FILLER) & _COLOR_MODIFIERS
+        if not later_mods:
+            return None
+        pattern = re.compile(rf"\b{re.escape(name)}\b", re.I)
+        for match in pattern.finditer(prefix):
+            span = Evidence(match.group(), match.start(), match.end())
+            if source.is_directive(span):
+                continue
+            stmt = source.statement_context(span).quote.strip()
+            stmt_mods = (_content_words(stmt) - _REVISION_FILLER) & _COLOR_MODIFIERS
+            if stmt_mods and stmt_mods != later_mods and stmt not in matched_quotes:
+                matched_quotes.append(stmt)
+    elif kind == "slot" and name == "budget":
+        pattern = re.compile(r"\b(?:budget|spending cap|spending limit|price cap|cost cap)\b", re.I)
+        for match in pattern.finditer(prefix):
+            span = Evidence(match.group(), match.start(), match.end())
+            if source.is_directive(span):
+                continue
+            stmt = source.statement_context(span).quote.strip()
+            if stmt and _qualifiers_compatible(stmt, later_text) and stmt not in matched_quotes:
+                matched_quotes.append(stmt)
+    return matched_quotes or None
+
+
+def _resolve_revisions_and_conflicts(
+    items: list[ExtractedItem | None],
+    source: EvidenceIndex,
+    conflict_groups: dict[ExtractedItem, frozenset[Evidence]],
+) -> set[ExtractedItem]:
+    """Conservatively resolve explicit revisions, partial exclusions, contradictions, and uncertain changes."""
+    ordered = sorted(
+        (
+            it for it in dict.fromkeys(items)
+            if it is not None and it.evidence_quote and it.start_offset is not None and it.end_offset is not None
+        ),
+        key=lambda it: (it.start_offset, it.end_offset),
+    )
+    superseded: set[ExtractedItem] = set()
+    revision_chains: dict[ExtractedItem, list[str]] = {}
+
+    def record_supersession(winner: ExtractedItem, target: ExtractedItem, rev_type: str) -> None:
+        superseded.add(target)
+        prior_chain = revision_chains.get(target, [])
+        chain = [*prior_chain, target.evidence_quote]
+        existing = revision_chains.get(winner, [])
+        for quote in chain:
+            if quote and quote not in existing:
+                existing.append(quote)
+        revision_chains[winner] = existing
+        winner.revision_context = {
+            "type": rev_type,
+            "superseded_quotes": list(existing),
+        }
+
+    for idx, later in enumerate(ordered):
+        if later in superseded:
+            continue
+        later_span = Evidence(later.evidence_quote, later.start_offset, later.end_offset)
+        stmt = source.statement_context(later_span)
+        stmt_quote = stmt.quote
+        active_earlier = [
+            it for it in ordered[:idx]
+            if it not in superseded and it.start_offset < later.start_offset
+        ]
+
+        # 1. Explicit exclusions & partial exclusions.
+        if is_exclusion(later) or is_exclusion_text(later.evidence_quote):
+            excluded_term_sets = _excluded_terms_in_text(later.evidence_quote) or _excluded_terms_in_text(stmt_quote)
+            if not excluded_term_sets:
+                continue
+            has_rev_cue = bool(_EXCLUSION_REVISION_CUE.search(stmt_quote))
+            tentative_excl = later.status == ItemStatus.unclear or _has_open_language(stmt_quote)
+            for earlier in active_earlier:
+                if is_exclusion(earlier):
+                    continue
+                earlier_words = _content_words(earlier.evidence_quote) - _EXCLUSION_FILLER - _REVISION_FILLER
+                if not earlier_words:
+                    continue
+                for excluded_words in excluded_term_sets:
+                    if not (earlier_words & excluded_words):
+                        continue
+                    if excluded_words <= earlier_words and earlier_words == excluded_words:
+                        if has_rev_cue and not tentative_excl and later.status == ItemStatus.confirmed:
+                            record_supersession(later, earlier, "exclusion_revision")
+                        else:
+                            _mark_conflict([earlier, later], conflict_groups, "contradiction")
+                    elif excluded_words < earlier_words:
+                        # Unsplit compound item containing both excluded and non-excluded work: never discard!
+                        _mark_conflict([earlier, later], conflict_groups, "partial_exclusion_conflict")
+                    break
+            continue
+
+        # 2. Explicit or ambiguous replacement / revision statements.
+        binary = _extract_binary_replacement(later.evidence_quote) or _extract_binary_replacement(stmt_quote)
+        is_revision = binary is not None or _is_revision_statement(stmt_quote)
+        if is_revision:
+            is_uncertain = (
+                later.status == ItemStatus.unclear
+                or _has_open_language(stmt_quote)
+                or bool(_VAGUE_REPLACEMENT.search(stmt_quote))
+            )
+            candidates: list[ExtractedItem] = []
+            later_slot = None
+            if binary is not None:
+                old_phrase, _new_phrase = binary
+                candidates = [
+                    it for it in active_earlier
+                    if not is_exclusion(it) and _matches_old_target(old_phrase, it.evidence_quote)
+                ]
+            else:
+                later_slot = _item_slot(later, later.evidence_quote) or _item_slot(later, stmt_quote)
+                if later_slot is not None:
+                    candidates = [
+                        it for it in active_earlier
+                        if not is_exclusion(it) and _slot_values_conflict(it, later)
+                    ]
+
+            if is_uncertain:
+                later.status = ItemStatus.unclear
+                if candidates:
+                    _mark_conflict([*candidates, later], conflict_groups, "uncertain_revision")
+                else:
+                    later.revision_context = {"type": "uncertain_revision", "related_quotes": []}
+                continue
+
+            if len(candidates) == 1:
+                record_supersession(later, candidates[0], "replacement")
+            elif len(candidates) > 1:
+                # Multiple distinct candidates without an explicit disambiguator: preserve and flag.
+                distinct_quotes = {_text_key(c.evidence_quote) for c in candidates}
+                if len(distinct_quotes) == 1:
+                    for c in candidates:
+                        record_supersession(later, c, "replacement")
+                else:
+                    _mark_conflict([*candidates, later], conflict_groups, "uncertain_revision")
+            elif binary is None:
+                omitted = _omitted_superseded_quotes(later, later_slot, source)
+                if omitted and len(omitted) == 1:
+                    later.revision_context = {
+                        "type": "replacement",
+                        "superseded_quotes": omitted,
+                    }
+                elif omitted and len(omitted) > 1:
+                    later.status = ItemStatus.unclear
+                    later.revision_context = {
+                        "type": "uncertain_revision",
+                        "related_quotes": omitted,
+                    }
+                elif re.search(r"\b(?:instead|scratch that|forget that|disregard that)\b", stmt_quote, re.I):
+                    # Anaphoric "instead" with no identifiable target: preserve earlier items and flag this statement.
+                    later.status = ItemStatus.unclear
+                    later.revision_context = {"type": "uncertain_revision", "related_quotes": []}
+            continue
+
+        # 3. Contradictions between independent confirmed statements sharing an exclusive slot.
+        if later.status != ItemStatus.confirmed or _has_open_language(stmt_quote):
+            continue
+        if _ADDITIVE_CUE.search(stmt_quote) or re.search(r"\b(?:both|either)\b", stmt_quote, re.I):
+            continue
+        for earlier in active_earlier:
+            if earlier.status != ItemStatus.confirmed or is_exclusion(earlier):
+                continue
+            earlier_stmt = source.statement_context(
+                Evidence(earlier.evidence_quote, earlier.start_offset, earlier.end_offset)
+            )
+            if earlier_stmt == stmt:
+                continue
+            if _slot_values_conflict(earlier, later):
+                _mark_conflict([earlier, later], conflict_groups, "contradiction")
+
     return superseded
 
 
@@ -224,7 +620,7 @@ def _verified_item(
         return None
     status = ItemStatus(draft.status)
     label = draft.category.replace("_", " ").capitalize()
-    description = draft.missing_detail or draft.description or label
+    description = draft.missing_detail or draft.summary or draft.description or label
     if evidence:
         same_decision = status == ItemStatus.confirmed or _named_field(evidence.quote) == _topic_key(description)
         if status == ItemStatus.missing and same_decision and _answers_named_field(evidence.quote):
@@ -239,10 +635,19 @@ def _verified_item(
         if _unsupported_numbers(description, source.source):
             description = f"{label} not specified."
     elif evidence is None:
-        # Retain the contract's unverified review row without publishing an invented claim.
+        # Never promote unverified content to confirmed, and never fabricate quotes or offsets.
+        # Preserve meaningful summary context for human review.
         status = ItemStatus.unclear
-        if _text_key(description) not in _TOPIC_LABELS | {label.casefold()}:
-            description = f"{label} to verify."
+        summary = draft.summary or draft.missing_detail or draft.description
+        if summary and is_directive_text(summary):
+            summary = None
+        if not summary and draft.evidence_quote and draft.evidence_quote.strip():
+            candidate_quote = draft.evidence_quote.strip()
+            if not is_directive_text(candidate_quote):
+                summary = candidate_quote
+        if not summary and draft.questions:
+            summary = draft.questions[0].decision
+        description = summary.strip() if summary and summary.strip() else f"{label} (unverified — review required)."
     else:
         # Construct the client fact from the original span. A verified quote alone
         # does not verify a model paraphrase, particularly its polarity or numbers.
@@ -569,7 +974,7 @@ def _fallback_question(
     conflict: frozenset[Evidence] | None,
 ) -> ClarificationQuestion | None:
     missing = item.status == ItemStatus.missing
-    if not missing and (item.status != ItemStatus.unclear or not item.evidence_quote):
+    if not missing and item.status != ItemStatus.unclear:
         return None
     if missing and not missing_question_is_essential(item, source.source):
         return None
@@ -577,6 +982,12 @@ def _fallback_question(
     if conflict:
         alternatives = " or ".join(f"“{span.quote}”" for span in sorted(conflict, key=lambda span: span.start))
         wording = f"Which should we use for the {item.category.replace('_', ' ')} decision, {alternatives}?"
+        impact = QuestionPriority.P1
+    elif not item.evidence_quote and not missing:
+        wording = f"Can you confirm and provide details for “{topic}”?"
+        impact = QuestionPriority.P2
+    elif item.revision_context and item.revision_context.get("type") == "uncertain_revision":
+        wording = f"Which requirement does “{topic}” replace or revise?"
         impact = QuestionPriority.P1
     elif item.category == "budget":
         # A cost question needs an estimating decision or a budget the client actually raised.
@@ -604,6 +1015,9 @@ def _fallback_question(
     elif item.category == "dependency":
         wording = f"Which prerequisite must be available to carry out “{topic}”?"
         impact = QuestionPriority.P2
+    elif _VAGUE_REPLACEMENT.search(item.evidence_quote):
+        wording = f"Which specific replacement should be used for “{topic}”?"
+        impact = QuestionPriority.P1
     else:
         return None
     return ClarificationQuestion(question=wording, priority=min(priority or impact, impact), related_item=item)
@@ -675,7 +1089,7 @@ def _questions(
                 generic[item] = question.priority
             continue
         group = conflict_groups.get(item) if item is not None else None
-        reference = source.source if item is None else item.evidence_quote or ""
+        reference = source.source if item is None or not item.evidence_quote else item.evidence_quote
         if group:
             reference = " ".join(span.quote for span in group)
         temporal = item is not None and item.category in {"deadline", "timeline"}
@@ -737,19 +1151,16 @@ def _conflicts(
 def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysis:
     source = EvidenceIndex(request.source_text)
     anchors = [source.find_claim(item.evidence_quote) for item in draft.items]
-    superseded = _superseded_records(draft.items, anchors, source)
     conflicts = _conflicts(draft.items, anchors, source)
     item_groups: list[list[ExtractedItem | None]] = []
     saved_spans: dict[tuple[str, Evidence], ExtractedItem] = {}
     conflict_groups = {}
+    pending_model_conflicts: list[tuple[ExtractedItem, frozenset[Evidence]]] = []
     exclusions = _exclusion_spans(source)
     for index, (record, anchor) in enumerate(zip(draft.items, anchors, strict=True)):
-        if index in superseded:
-            item_groups.append([])
-            continue
         context = source.claim_context(anchor) if anchor else None
         group = conflicts.get((record.category, anchor)) if anchor else None
-        verified = _verified_items(record, context, bool(group), source)
+        verified = _verified_items(record, context, False, source)
         record_items: list[ExtractedItem | None] = []
         for item in verified:
             if item.status == ItemStatus.missing and not missing_is_essential(item, source.source):
@@ -758,26 +1169,37 @@ def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysi
                 # Two alternative values in one clause can display the same original
                 # wording. Keep one row and retain both drafts' question links.
                 span = Evidence(item.evidence_quote, item.start_offset, item.end_offset)
-                if item.status == ItemStatus.confirmed and not is_exclusion(item) and item.category in {
-                    "feature", "requirement", "deliverable",
-                }:
-                    subject = _content_words(item.evidence_quote) - _EXCLUSION_FILLER
-                    excluded = next((quote for words, quote in exclusions
-                                     if words == subject and quote != span), None)
-                    if excluded is not None:
-                        item.status = ItemStatus.unclear
-                        conflict_groups[item] = frozenset({span, excluded})
                 saved = saved_spans.setdefault((item.category, span), item)
                 if item.status == ItemStatus.unclear:
                     saved.status = ItemStatus.unclear
                 item = saved
                 if group:
-                    conflict_groups[item] = group
+                    pending_model_conflicts.append((item, group))
             record_items.append(item)
         item_groups.append(record_items)
 
     sizes = [len(group) for group in item_groups]
     items: list[ExtractedItem | None] = [item for group in item_groups for item in group]
+    superseded_items = _resolve_revisions_and_conflicts(items, source, conflict_groups)
+    superseded_spans = [
+        (it.start_offset, it.end_offset)
+        for it in superseded_items
+        if it.start_offset is not None and it.end_offset is not None
+    ]
+    for item, group in pending_model_conflicts:
+        if item in superseded_items:
+            continue
+        other_spans_superseded = all(
+            any(s_start <= span.start and span.end <= s_end for s_start, s_end in superseded_spans)
+            for span in group
+            if not (item.start_offset is not None and item.start_offset <= span.start and span.end <= item.end_offset)
+        )
+        if superseded_spans and other_spans_superseded:
+            continue
+        item.status = ItemStatus.unclear
+        conflict_groups[item] = group
+    if superseded_items:
+        items = [None if item in superseded_items else item for item in items]
     _reconcile_gaps(items)
     offset = 0
     item_groups = []
@@ -791,9 +1213,13 @@ def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysi
 
     suggestions = []
     stated = {
+        _text_key(text)
+        for item in draft.items
+        for text in (item.summary, item.description)
+        if text
+    } | {
         _text_key(item.description)
-        for index, item in enumerate(draft.items)
-        if index not in superseded and item.description
+        for item in review_items
     }
     stated_words = [_content_words(item.description) for item in review_items]
     source_words = _content_words(source.source)

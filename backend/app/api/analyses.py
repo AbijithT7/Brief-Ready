@@ -12,6 +12,7 @@ from ..schemas.analysis import (
     AnalysisRequest,
     AnalysisResponse,
     ClarificationQuestionResponse,
+    DeliverablesGenerateRequest,
     ExtractedItemResponse,
     ItemUpdate,
     QuestionUpdate,
@@ -110,7 +111,10 @@ def update_item(item_id: UUID, patch: ItemUpdate, session: SessionDep) -> Extrac
 def update_question(
     question_id: UUID, patch: QuestionUpdate, session: SessionDep,
 ) -> ClarificationQuestion:
-    question = analyses.update_question(session, question_id, patch)
+    try:
+        question = analyses.update_question(session, question_id, patch)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     if question is None:
         raise HTTPException(status_code=404, detail="Question not found.")
     return question
@@ -123,38 +127,28 @@ def delete_analysis(analysis_id: UUID, session: SessionDep) -> Response:
     return Response(status_code=200)
 
 
-@router.patch("/analyses/{analysis_id}", response_model=AnalysisDetail)
+@router.patch("/analyses/{analysis_id}", response_model=AnalysisDetail, responses=_NOT_FOUND)
 def update_project(analysis_id: UUID, patch: ProjectUpdate, session: SessionDep):
-    from datetime import datetime, timezone
-    analysis = get_analysis(analysis_id, session)
-    if patch.project_name is not None:
-        analysis.project_name = patch.project_name.strip()
-    if patch.checklist is not None:
-        valid = {str(item.id) for item in analysis.items}
-        if any(str(ref) not in valid for row in patch.checklist for ref in row.requirement_ids):
-            raise HTTPException(422, "Checklist references an unknown requirement.")
-        previous = {row['id']: row for row in analysis.checklist or []}
-        rows = [row.model_dump(mode="json") for row in patch.checklist]
-        for row in rows:
-            prior = previous.get(row['id'])
-            if prior and not row.get('manual'):
-                row['edited'] = bool(row.get('edited') or prior.get('edited') or
-                                     row['description'] != prior['description'] or
-                                     row['category'] != prior.get('category', 'General'))
-        analysis.checklist = rows
-    analysis.updated_at = datetime.now(timezone.utc).isoformat()
-    session.commit()
+    try:
+        analysis = analyses.update_project(session, analysis_id, patch)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    if analysis is None:
+        raise HTTPException(status_code=404, detail="Analysis not found.")
     return analysis
 
 
-@router.post("/analyses/{analysis_id}/deliverables", response_model=AnalysisDetail)
-def generate_deliverables(analysis_id: UUID, session: SessionDep):
-    from ..services.deliverables import generate
-    from datetime import datetime, timezone
-    analysis = get_analysis(analysis_id, session)
-    analysis.checklist = generate(analysis)
-    analysis.updated_at = datetime.now(timezone.utc).isoformat()
-    session.commit()
+@router.post("/analyses/{analysis_id}/deliverables", response_model=AnalysisDetail, responses=_NOT_FOUND)
+def generate_deliverables(
+    analysis_id: UUID,
+    session: SessionDep,
+    payload: DeliverablesGenerateRequest | None = None,
+    reset_dismissed: bool = False,
+):
+    should_reset = bool(reset_dismissed or (payload and payload.reset_dismissed))
+    analysis = analyses.regenerate_deliverables(session, analysis_id, reset_dismissed=should_reset)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail="Analysis not found.")
     return analysis
 
 

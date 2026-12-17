@@ -24,7 +24,8 @@ def _section(heading: str, entries: list[str]) -> str:
 
 
 def _item_entry(item: ExtractedItemResponse) -> str:
-    entry = f"- {_inline(item.description)} *(User review: {item.user_status.value})*"
+    clean_desc = item.description.split("\nClarification answers:", 1)[0]
+    entry = f"- {_inline(clean_desc)} *(User review: {item.user_status.value})*"
     if item.evidence_quote:
         entry += f"\n\n{_quote(item.evidence_quote)}"
     return entry

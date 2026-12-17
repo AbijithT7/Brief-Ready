@@ -14,7 +14,13 @@ function formatTimestamp(iso) {
 
 function Question({ q, busy, save, openItem, linked }) {
   const [answer, setAnswer] = useState(q.answer || '')
+  const [prevAnswer, setPrevAnswer] = useState(q.answer || '')
   const [notice, setNotice] = useState('')
+
+  if ((q.answer || '') !== prevAnswer) {
+    setPrevAnswer(q.answer || '')
+    setAnswer(q.answer || '')
+  }
 
   async function resolve() {
     const updated = await save('questions', q, { answer, resolution: 'resolved' })
@@ -29,6 +35,11 @@ function Question({ q, busy, save, openItem, linked }) {
   async function skip() {
     const updated = await save('questions', q, { answer, resolution: 'skipped' })
     if (updated) setNotice('Question skipped for now.')
+  }
+
+  async function reopen() {
+    const updated = await save('questions', q, { resolution: 'open' })
+    if (updated) setNotice('Question reopened for review.')
   }
 
   async function copyQuestion() {
@@ -73,6 +84,11 @@ function Question({ q, busy, save, openItem, linked }) {
         <button type="button" className="button secondary small" disabled={busy} onClick={skip}>
           <SkipForward size={14} />Skip for Now
         </button>
+        {resolution !== 'open' && (
+          <button type="button" className="button secondary small" disabled={busy} onClick={reopen}>
+            Reopen
+          </button>
+        )}
         <button type="button" className="button secondary small" onClick={copyQuestion}>
           <Copy size={14} />Copy Question
         </button>
@@ -109,7 +125,7 @@ export default function QuestionsPanel({ questions, items, busy, save, openItem 
         {sorted.length ? (
           sorted.map(q => (
             <Question
-              key={`${q.id}:${q.answer || ''}`}
+              key={q.id}
               q={q}
               busy={busy}
               save={save}

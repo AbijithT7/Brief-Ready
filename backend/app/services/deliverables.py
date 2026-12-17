@@ -187,8 +187,29 @@ def _subjects(text):
 
 def generate(analysis, *, short_titles=False):
     old = {row["id"]: row for row in analysis.checklist or []}
+    dismissed = getattr(analysis, "dismissed_deliverables", None) or []
+    dismissed_ids = {
+        entry["id"] if isinstance(entry, dict) else entry
+        for entry in dismissed
+        if (isinstance(entry, dict) and entry.get("id")) or isinstance(entry, str)
+    }
+    active_req_ids = {
+        str(rid)
+        for row in (analysis.checklist or [])
+        if not row.get("manual")
+        for rid in row.get("requirement_ids", [])
+    }
+    dismissed_req_ids = {
+        str(rid)
+        for entry in dismissed
+        if isinstance(entry, dict)
+        for rid in entry.get("requirement_ids", [])
+    } - active_req_ids
+
     rows = {}
     for item in analysis.items:
+        if str(item.id) in dismissed_req_ids:
+            continue
         status = deliverable_status(analysis, item)
         if status is None:
             continue
@@ -215,6 +236,8 @@ def generate(analysis, *, short_titles=False):
             base_key = re.sub(r"\W+", " ", part.lower()).strip()
             task_id = str(uuid5(NAMESPACE_URL, f"{analysis.analysis_id}:{base_key}"))
             legacy_id = str(uuid5(NAMESPACE_URL, f"None:{base_key}"))
+            if task_id in dismissed_ids or legacy_id in dismissed_ids:
+                continue
             prev = old.get(task_id) or old.get(legacy_id)
             if prev is None and len(parts) == 1:
                 shared = [saved for saved in old.values()
@@ -223,6 +246,8 @@ def generate(analysis, *, short_titles=False):
                           and (saved.get('edited') or re.sub(r'\W+', ' ', saved['description'].lower()).strip() == dedupe_key)]
                 if len(shared) == 1:
                     prev = shared[0]
+            if prev and prev.get("id") in dismissed_ids:
+                continue
             # Editorial normalization may make two old titles identical. Keep
             # reviewed work distinct rather than discarding its saved state.
             if prev and (prev.get('edited') or prev.get('completed')):

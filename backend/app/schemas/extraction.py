@@ -62,6 +62,9 @@ class DraftQuestion(DraftRecord):
 class DraftItem(DraftRecord):
     category: Category
     status: Literal["confirmed", "unclear", "missing"]
+    summary: NonBlankText | None = Field(default=None, description=(
+        "Concise plain-text summary of the requirement or open decision for human review."
+    ))
     evidence_quote: str | None = None
     missing_detail: NonBlankText | None = Field(default=None, description=(
         "For a missing item, briefly name the absent information without proposing an answer."

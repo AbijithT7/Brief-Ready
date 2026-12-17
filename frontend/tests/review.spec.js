@@ -252,3 +252,40 @@ test('workflow destinations, library management and visual snapshots', async ({ 
   await page.goto('/')
   await page.screenshot({ path: `.taste-skill/landing-${info.project.name}.png`, fullPage: true })
 })
+
+test('deleted deliverables stay dismissed and structured clarifications preserve wording', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Load example' }).click()
+  await page.getByLabel('Project name').fill('Dismissal persistence')
+  await page.getByRole('button', { name: 'Analyse request' }).click()
+  await expect(page.getByRole('heading', { name: 'Dismissal persistence' })).toBeVisible()
+
+  await section(page, /^Questions/).click()
+  const p1 = page.locator('.question-card').filter({ hasText: 'What budget range' })
+  await p1.getByRole('textbox').fill('Approved budget is 5000 dollars')
+  await p1.getByRole('button', { name: 'Save & Resolve' }).click()
+  await expect(p1.locator('.resolution-pill')).toHaveText('resolved')
+  await p1.getByRole('button', { name: 'Reopen' }).click()
+  await expect(p1.locator('.resolution-pill')).toHaveText('open')
+  await p1.getByRole('textbox').fill('Approved budget is 6500 dollars')
+  await p1.getByRole('button', { name: 'Save & Resolve' }).click()
+  await expect(p1.locator('.resolution-pill')).toHaveText('resolved')
+
+  await p1.getByRole('button', { name: 'View linked requirement' }).click()
+  await expect(selected(page).getByText('Confirm the budget available for the website.')).toBeVisible()
+  await expect(selected(page).getByText('Resolved clarifications')).toBeVisible()
+  await expect(selected(page).getByText(/Approved budget is 6500 dollars/)).toBeVisible()
+  await expect(selected(page).getByText('Original description')).toHaveCount(0)
+
+  await section(page, /^Deliverables/).click()
+  await expect(page.getByRole('checkbox', { name: /Gallery of the studio/i })).toBeVisible()
+  await page.getByRole('button', { name: /Delete .*gallery/i }).click()
+  await expect(page.getByRole('checkbox', { name: /Gallery of the studio/i })).toHaveCount(0)
+
+  await page.reload()
+  await expect(page.getByRole('checkbox', { name: /Gallery of the studio/i })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Generate from approvals' }).click()
+  await expect(page.getByRole('checkbox', { name: /Gallery of the studio/i })).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: /Contact form for new enquiries/i })).toBeVisible()
+})

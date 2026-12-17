@@ -300,7 +300,8 @@ def test_mentioned_open_value_has_evidence_and_an_absent_value_has_none(
     )
     assert deadline["status"] == "missing" and deadline["evidence_quote"] is None
     assert unverified["status"] == "unclear" and unverified["evidence_status"] == "unverified"
-    assert "2031" not in unverified["description"] and "SSO" not in unverified["description"]
+    assert "SSO" in unverified["description"]
+    assert unverified["evidence_quote"] is unverified["start_offset"] is unverified["end_offset"] is None
     assert recommendation["status"] == "suggested" and recommendation["evidence_quote"] is None
 
 

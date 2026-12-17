@@ -193,8 +193,17 @@ function categoriseDeliverable(action, item) {
 
 export function generateLocalDeliverables(analysis) {
   const old = new Map((analysis.checklist || []).map(row => [row.id, row]))
+  const dismissed = analysis.dismissed_deliverables || []
+  const dismissedIds = new Set(dismissed.map(entry => typeof entry === 'string' ? entry : entry?.id).filter(Boolean))
+  const activeReqIds = new Set(
+    (analysis.checklist || []).filter(row => !row.manual).flatMap(row => row.requirement_ids || []),
+  )
+  const dismissedReqIds = new Set(
+    dismissed.flatMap(entry => entry?.requirement_ids || []).filter(rid => !activeReqIds.has(rid)),
+  )
   const rows = new Map()
   for (const item of analysis.items || []) {
+    if (dismissedReqIds.has(item.id)) continue
     const status = deliverableStatusForItem(analysis, item)
     if (!status) continue
     const clarifications = (analysis.questions || [])
@@ -205,15 +214,17 @@ export function generateLocalDeliverables(analysis) {
       const category = categoriseDeliverable(action, item)
       const dedupeKey = action.toLowerCase().replace(/\W+/g, ' ').trim()
       if (!dedupeKey) continue
+      const baseKey = part.toLowerCase().replace(/\W+/g, ' ').trim()
+      const taskId = `gen:${baseKey}`
+      if (dismissedIds.has(taskId)) continue
       if (rows.has(dedupeKey)) {
         const existing = rows.get(dedupeKey)
         if (!existing.requirement_ids.includes(item.id)) existing.requirement_ids.push(item.id)
         if (status === 'draft') existing.status = 'draft'
         continue
       }
-      const baseKey = part.toLowerCase().replace(/\W+/g, ' ').trim()
-      const taskId = `gen:${baseKey}`
       const prev = old.get(taskId)
+      if (prev && dismissedIds.has(prev.id)) continue
       const row = {
         id: taskId,
         description: prev?.edited ? prev.description : action,

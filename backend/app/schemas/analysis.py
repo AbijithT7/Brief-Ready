@@ -39,6 +39,13 @@ class ItemUpdate(BaseModel):
         return self
 
 
+def has_valid_answer_text(answer: str | None) -> bool:
+    if answer is None:
+        return False
+    stripped = answer.strip()
+    return bool(stripped) and any(ch.isalnum() for ch in stripped)
+
+
 class QuestionUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -50,9 +57,15 @@ class QuestionUpdate(BaseModel):
     def validate_patch(self):
         if not self.model_fields_set or any(getattr(self, key) is None for key in self.model_fields_set):
             raise ValueError("Provide a non-null answer, resolution or review status")
-        if self.resolution == "resolved" and self.answer is not None and not self.answer.strip():
+        if self.resolution == "resolved" and self.answer is not None and not has_valid_answer_text(self.answer):
             raise ValueError("An answer is required to resolve a question")
         return self
+
+
+class DeliverablesGenerateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reset_dismissed: bool = False
 
 
 class ChecklistItem(BaseModel):
@@ -76,6 +89,13 @@ class ORMResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ClarificationAnswerSummary(BaseModel):
+    question_id: UUID
+    question: str
+    answer: str
+    priority: QuestionPriority
+
+
 class ExtractedItemResponse(ORMResponse):
     id: UUID
     category: str
@@ -88,6 +108,12 @@ class ExtractedItemResponse(ORMResponse):
         default=None, exclude_if=lambda value: value is None
     )
     user_status: UserStatus
+    clarification_answers: list[ClarificationAnswerSummary] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    revision_context: dict | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ExtractedItemDetail(ExtractedItemResponse):
@@ -131,6 +157,25 @@ class AnalysisResponse(ORMResponse):
         cls, questions: list[ClarificationQuestionResponse]
     ) -> list[ClarificationQuestionResponse]:
         return sorted(questions, key=lambda question: question.priority.value)
+
+    @model_validator(mode="after")
+    def attach_item_clarifications(self) -> Self:
+        by_item: dict[UUID, list[ClarificationAnswerSummary]] = {}
+        for q in self.questions:
+            if q.related_item_id is not None and q.resolution == "resolved" and (q.answer or "").strip():
+                by_item.setdefault(q.related_item_id, []).append(
+                    ClarificationAnswerSummary(
+                        question_id=q.id,
+                        question=q.question,
+                        answer=q.answer,
+                        priority=q.priority,
+                    )
+                )
+        for item in self.items:
+            answers = by_item.get(item.id)
+            if answers and not item.clarification_answers:
+                item.clarification_answers = sorted(answers, key=lambda entry: entry.priority.value)
+        return self
 
 
 class AnalysisDetail(AnalysisResponse):

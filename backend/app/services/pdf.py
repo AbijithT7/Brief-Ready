@@ -38,29 +38,30 @@ def _confirmed_items(analysis):
 def _eligible_checklist(analysis, *, for_pdf=False):
     from .deliverables import deliverable_status, generate
 
+    saved = list(analysis.checklist or [])
+    if not saved:
+        return []
     allowed = {str(item.id): deliverable_status(analysis, item) for item in analysis.items}
-    generated = generate(analysis, short_titles=for_pdf)
-    rows = generated
-    if for_pdf and analysis.checklist:
-        titles = {row["id"]: row["description"] for row in generated}
-        rows = [
-            {
-                **row,
-                "description": titles.get(row["id"]) or deliverable_title(row["description"]),
-            }
-            if not row.get("edited") and not row.get("manual") else row
-            for row in analysis.checklist
-        ]
+    short_titles_by_id = {}
+    if for_pdf:
+        short_titles_by_id = {
+            row["id"]: row["description"]
+            for row in generate(analysis, short_titles=True)
+            if not row.get("manual")
+        }
     result = []
 
-    for row in rows:
+    for row in saved:
         if row.get("manual"):
             result.append({**row, "status": row.get("status", "approved")})
             continue
         refs = [str(ref) for ref in row.get("requirement_ids", [])]
         if refs and all(allowed.get(ref) is not None for ref in refs):
             status = "draft" if any(allowed.get(ref) == "draft" for ref in refs) else "approved"
-            result.append({**row, "status": status})
+            description = row["description"]
+            if for_pdf and not row.get("edited"):
+                description = short_titles_by_id.get(row["id"]) or deliverable_title(description)
+            result.append({**row, "description": description, "status": status})
     return result
 
 

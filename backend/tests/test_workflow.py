@@ -23,7 +23,9 @@ def test_full_persistent_workflow(client, app):
     assert saved['resolution']=='resolved' and len(saved['history'])==2
     detail=client.get(path).json()
     assert detail['items'][0]['user_status']=='pending'
-    assert 'twelve' in detail['items'][0]['description']
+    assert detail['items'][0]['description']=='Build a gallery and create a contact form.'
+    assert detail['items'][0]['original_description']=='Build a gallery and create a contact form.'
+    assert detail['items'][0]['clarification_answers'][0]['answer']=='Show exactly twelve projects'
     assert detail['items'][0]['evidence_quote']=='Build a gallery and create a contact form.'
     assert client.patch(f'/api/items/{iid}',json={'user_status':'accepted'}).status_code==200
     generated=client.post(path+'/deliverables').json()['checklist']
@@ -67,6 +69,7 @@ def test_legacy_manual_checklist_gains_persisted_drafts(client, app):
         saved = Analysis(
             project_name="Museum workshop",
             source_text=quote,
+            checklist_initialized=False,
             checklist=[{
                 "id": "manual-1", "description": "Send venue map", "manual": True,
                 "category": "General", "completed": True, "status": "approved",
@@ -79,6 +82,8 @@ def test_legacy_manual_checklist_gains_persisted_drafts(client, app):
         session.add(saved)
         session.commit()
         path = f"/api/analyses/{saved.analysis_id}"
+    # Migration backfills legacy pre-P0-2 projects once on startup; GET stays strictly read-only.
+    migrate(app.state.engine)
     checklist = client.get(path).json()["checklist"]
     assert {row["status"] for row in checklist} == {"approved", "draft"}
     assert next(row for row in checklist if row["manual"])["completed"]

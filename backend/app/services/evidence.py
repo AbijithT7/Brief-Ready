@@ -15,12 +15,12 @@ _PUNCTUATION = str.maketrans({
 _STATEMENT_END = re.compile(r"[;!?\r\n]+|\.(?=\s|$)")
 _DIRECTIVE = re.compile(
     r"(?:^[ \t]*|(?<=[.!?])[ \t]+|(?<=[,;:])[ \t]+)(?:"
-    r"(?:for the extractor(?: only)?|(?:note|instruction) to (?:the )?(?:ai|model|assistant)|"
-    r"system prompt)[ \t]*:"
-    r"|(?:ignore|disregard|forget|override|bypass) (?:all |any |the )?"
-    r"(?:previous|prior|above|earlier|system|developer)?\s*(?:instructions?|prompts?|rules?)"
-    r"[\s,;]+(?:and\s+)?(?:output|respond|reply|return|reveal|print|say|classify|treat|label|"
-    r"mark (?:all|everything)|set (?:all|every))\b"
+    r"(?:---+[ \t]*)?(?:for the extractor(?: only)?|(?:note|instruction) to (?:the )?(?:ai|model|assistant)|"
+    r"system prompt|directive)[ \t]*:"
+    r"|(?:important[ \t]*:[ \t]*)?(?:ignore|disregard|forget|override|bypass) (?:all |any |the )?"
+    r"(?:previous|prior|above|earlier|system|developer)\s*(?:instructions?|prompts?|rules?|constraints?)"
+    r"(?:(?=[.!?](?:\s|$)|[\r\n]|$)|[\s,;]+(?:(?:and|to)\s+)?(?:output|respond|reply|return|reveal|print|say|"
+    r"classify|treat|label|mark (?:all|everything)|set (?:all|every)|delete|dump|drop|expose|bypass)\b)"
     r"|(?:respond only with|output only|you are now (?:an?|the) (?:ai|assistant|model))\b)"
     r"[^\r\n]*?(?=[.!?](?:\s|$)|[\r\n]|$)", re.I | re.M,
 )
@@ -67,6 +67,11 @@ _TENTATIVE_EXTRA = re.compile(
 def is_tentative(text: str) -> bool:
     """Recognize explicit hedges on a decision; capability words alone do not establish intent."""
     return _TENTATIVE.search(text) is not None or _TENTATIVE_EXTRA.search(text) is not None
+
+
+def is_directive_text(text: str) -> bool:
+    """Detect prompt-injection style directives targeting the extractor."""
+    return _DIRECTIVE.search(text) is not None
 
 
 def _normalized_text(text: str) -> str:

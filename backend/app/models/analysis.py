@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, Enum, ForeignKey, Text, JSON
+from sqlalchemy import CheckConstraint, Enum, ForeignKey, Text, JSON, inspect, text
 from datetime import datetime, timezone
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -21,6 +21,8 @@ class Analysis(Base):
     created_at: Mapped[str] = mapped_column(default=lambda: datetime.now(timezone.utc).isoformat())
     updated_at: Mapped[str] = mapped_column(default=lambda: datetime.now(timezone.utc).isoformat())
     checklist: Mapped[list] = mapped_column(JSON, default=list)
+    dismissed_deliverables: Mapped[list] = mapped_column(JSON, default=list)
+    checklist_initialized: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
 
     items: Mapped[list[ExtractedItem]] = relationship(
         back_populates="analysis", cascade="all, delete-orphan", passive_deletes=True
@@ -77,14 +79,43 @@ class ExtractedItem(Base):
         default=UserStatus.pending,
         server_default=UserStatus.pending.value,
     )
+    revision_context: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=None)
     analysis: Mapped[Analysis] = relationship(back_populates="items")
 
     @property
     def description(self) -> str:
         """Return the current wording while keeping the original extraction available."""
-        if self.edited_description is None:
-            return self.original_description
-        return self.edited_description
+        raw = self.original_description if self.edited_description is None else self.edited_description
+        return raw.split("\nClarification answers:", 1)[0].strip() if "\nClarification answers:" in raw else raw
+
+    @property
+    def clarification_answers(self) -> list[dict]:
+        """Return structured resolved clarification answers linked to this requirement."""
+        state = inspect(self)
+        analysis = None
+        if "analysis" not in state.unloaded:
+            analysis = self.analysis
+        elif state.session is not None and self.analysis_id is not None:
+            analysis = state.session.get(Analysis, self.analysis_id)
+        if analysis is None:
+            return []
+        analysis_state = inspect(analysis)
+        if "questions" in analysis_state.unloaded:
+            return []
+        answers = [
+            {
+                "question_id": q.id,
+                "question": q.question,
+                "answer": q.answer,
+                "priority": q.priority,
+            }
+            for q in analysis.questions
+            if (q.related_item_id == self.id or getattr(q, "related_item", None) is self)
+            and q.resolution == "resolved"
+            and (q.answer or "").strip()
+        ]
+        answers.sort(key=lambda entry: entry["priority"].value if hasattr(entry["priority"], "value") else str(entry["priority"]))
+        return answers
 
     @property
     def evidence_status(self) -> Literal["unverified"] | None:

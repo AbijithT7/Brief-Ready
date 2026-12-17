@@ -5,7 +5,7 @@ import PixelHeading from './PixelHeading'
 import { DecisionButtons, ReviewStatus, TextEditor } from './ReviewControls'
 import { EmptyState } from './States'
 
-function RequirementCard({ item, original, selected, select, busy, save, showEvidence, linked }) {
+function RequirementCard({ item, original, clarifications, selected, select, busy, save, showEvidence, linked }) {
   const [editing, setEditing] = useState(false)
   return (
     <article className={'requirement-card ' + (selected ? 'selected' : '')} id={'item-' + item.id}>
@@ -35,6 +35,14 @@ function RequirementCard({ item, original, selected, select, busy, save, showEvi
                 <div className="original-wording">
                   <strong>Original description</strong>
                   <p>{original}</p>
+                </div>
+              )}
+              {clarifications.length > 0 && (
+                <div className="original-wording">
+                  <strong>Resolved clarifications</strong>
+                  {clarifications.map(entry => (
+                    <p key={entry.question_id || entry.question}>{entry.question} — {entry.answer}</p>
+                  ))}
                 </div>
               )}
               {item.evidence_quote ? (
@@ -104,19 +112,27 @@ export default function RequirementsPanel({ analysis, notes, filter, onFilter, s
                       <span className="classification-dot" />{title}<span>{group.length}</span>
                     </h3>
                     {group.length ? (
-                      group.map(item => (
-                        <RequirementCard
-                          key={item.id}
-                          item={item}
-                          original={item.original_description ?? notes.originals[item.id]}
-                          selected={selectedId === item.id}
-                          select={() => onSelect(item.id)}
-                          busy={busy}
-                          linked={linked}
-                          showEvidence={showEvidence}
-                          save={patch => save('items', item, patch)}
-                        />
-                      ))
+                      group.map(item => {
+                        const clarifications = item.clarification_answers?.length
+                          ? item.clarification_answers
+                          : (analysis.questions || [])
+                              .filter(q => q.related_item_id === item.id && q.resolution === 'resolved' && q.answer?.trim())
+                              .map(q => ({ question_id: q.id, question: q.question, answer: q.answer }))
+                        return (
+                          <RequirementCard
+                            key={item.id}
+                            item={item}
+                            original={item.original_description ?? notes.originals[item.id]}
+                            clarifications={clarifications}
+                            selected={selectedId === item.id}
+                            select={() => onSelect(item.id)}
+                            busy={busy}
+                            linked={linked}
+                            showEvidence={showEvidence}
+                            save={patch => save('items', item, patch)}
+                          />
+                        )
+                      })
                     ) : (
                       <p className="group-empty">No items in this classification.</p>
                     )}

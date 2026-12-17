@@ -146,27 +146,26 @@ export async function updateRecord(id, collection, record, patch) {
     const rows = analysis[collection].map(entry => entry.id === record.id ? updated : entry)
     const nextState = { ...analysis, [collection]: rows, updated_at: new Date().toISOString() }
     if (collection === 'questions') {
-      if (updated.resolution === 'resolved' && isAmbiguousAnswer(updated.answer)) {
-        updated.resolution = 'open'
-      }
+      const prevAnswer = existing.answer || ''
+      const prevResolution = existing.resolution || 'open'
       updated.answer = (updated.answer || '').trim()
-      updated.history = [...(record.history || []), { answer: updated.answer, resolution: updated.resolution, at: new Date().toISOString() }]
-      const updatedQuestions = rows
-      nextState.items = analysis.items.map(item => {
-        if (item.id !== updated.related_item_id) return item
-        const marker = '\nClarification answers:'
-        const base = (item.description || '').split(marker)[0]
-        const resolvedForItem = updatedQuestions.filter(q => q.related_item_id === item.id && q.resolution === 'resolved')
-        const nextDesc = base + (resolvedForItem.length
-          ? `${marker}\n${resolvedForItem.map(q => `${q.question} ${q.answer}`).join('\n')}`
-          : '')
-        return {
-          ...item,
-          original_description: item.original_description ?? item.description,
-          user_status: 'pending',
-          description: nextDesc,
+      if (updated.resolution === 'resolved') {
+        if (!updated.answer || !/[a-zA-Z0-9]/.test(updated.answer)) {
+          throw new Error('An answer is required to resolve a question')
         }
-      })
+        if (isAmbiguousAnswer(updated.answer)) {
+          updated.resolution = 'open'
+        }
+      }
+      updated.history = [...(record.history || []), { answer: updated.answer, resolution: updated.resolution || 'open', at: new Date().toISOString() }]
+      const updatedQuestions = rows
+      if (updated.answer !== prevAnswer || (updated.resolution || 'open') !== prevResolution) {
+        nextState.items = analysis.items.map(item => {
+          if (item.id !== updated.related_item_id || item.user_status === 'rejected') return item
+          return { ...item, user_status: 'pending' }
+        })
+      }
+      nextState.questions = updatedQuestions
     }
     nextState.checklist = generateLocalDeliverables(nextState)
     writeStored(mockPrefix + id, nextState)
@@ -189,7 +188,21 @@ export async function exportAnalysis(analysis, notes, signal) {
 
 export async function updateProject(id, patch) {
   if (isMock(id)) {
-    const data = { ...getMock(id), ...patch, updated_at: new Date().toISOString() }
+    const current = getMock(id)
+    const data = { ...current, ...patch, updated_at: new Date().toISOString() }
+    if (patch.checklist && patch.dismissed_deliverables === undefined) {
+      const prevNonManual = (current.checklist || []).filter(row => !row.manual)
+      const nextIds = new Set(patch.checklist.map(row => row.id))
+      const existingDismissed = (current.dismissed_deliverables || []).filter(entry => !nextIds.has(entry.id))
+      const knownIds = new Set(existingDismissed.map(entry => entry.id))
+      for (const prior of prevNonManual) {
+        if (!nextIds.has(prior.id) && !knownIds.has(prior.id)) {
+          existingDismissed.push({ id: prior.id, requirement_ids: prior.requirement_ids || [], description: prior.description || '' })
+          knownIds.add(prior.id)
+        }
+      }
+      data.dismissed_deliverables = existingDismissed
+    }
     writeStored(mockPrefix + id, data)
     return data
   }
@@ -201,13 +214,17 @@ export async function deleteAnalysis(id) {
   else await request(`/api/analyses/${pathId(id)}`, { method: 'DELETE' })
 }
 
-export async function generateDeliverables(id) {
+export async function generateDeliverables(id, { resetDismissed = false } = {}) {
   if (isMock(id)) {
-    const data = getMock(id)
-    const checklist = generateLocalDeliverables(data)
-    return updateProject(id, { checklist })
+    const current = getMock(id)
+    const source = resetDismissed ? { ...current, dismissed_deliverables: [] } : current
+    const checklist = generateLocalDeliverables(source)
+    return updateProject(id, { checklist, ...(resetDismissed ? { dismissed_deliverables: [] } : {}) })
   }
-  return request(`/api/analyses/${pathId(id)}/deliverables`, { method: 'POST' })
+  return request(`/api/analyses/${pathId(id)}/deliverables`, {
+    method: 'POST',
+    ...(resetDismissed ? { body: { reset_dismissed: true } } : {}),
+  })
 }
 
 export async function downloadPdf({ analysis_id: id, project_name: projectName }) {

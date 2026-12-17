@@ -1,17 +1,19 @@
 from collections.abc import Sequence
-import json
 from uuid import UUID
 from datetime import datetime, timezone
 import re
 import hashlib
 from sqlalchemy.exc import IntegrityError
 
-from sqlalchemy import Text, delete, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from ..config import Settings
+from ..enums import UserStatus
 from ..models import Analysis, ClarificationQuestion, ExtractedItem
-from ..schemas.analysis import AnalysisRequest, ItemUpdate, QuestionUpdate
+from ..schemas.analysis import (
+    AnalysisRequest, ItemUpdate, ProjectUpdate, QuestionUpdate, has_valid_answer_text,
+)
 from .extraction import build_analysis
 from .providers import extract_requirements
 
@@ -63,30 +65,7 @@ def list_analyses(session: Session, *, limit: int = 50, offset: int = 0) -> Sequ
 
 
 def get_analysis(session: Session, analysis_id: UUID) -> Analysis | None:
-    analysis = session.scalar(_analysis_query.where(Analysis.analysis_id == analysis_id))
-    if analysis is not None and not any(not row.get("manual") for row in analysis.checklist or []):
-        from .deliverables import generate
-
-        checklist = generate(analysis)
-        if any(not row["manual"] for row in checklist):
-            # Backfill briefs saved before automatic generation. Use a conditional
-            # write so a checklist saved by another request wins.
-            prior = session.scalar(select(Analysis.checklist.cast(Text)).where(
-                Analysis.analysis_id == analysis_id
-            ))
-            if prior is None or json.loads(prior) != analysis.checklist:
-                session.refresh(analysis, ["checklist"])
-                return analysis
-            session.execute(
-                update(Analysis)
-                .where(Analysis.analysis_id == analysis_id)
-                .where(Analysis.checklist.cast(Text) == prior)
-                .values(checklist=checklist)
-                .execution_options(synchronize_session=False)
-            )
-            session.commit()
-            session.refresh(analysis, ["checklist"])
-    return analysis
+    return session.scalar(_analysis_query.where(Analysis.analysis_id == analysis_id))
 
 
 def update_item(session: Session, item_id: UUID, patch: ItemUpdate) -> ExtractedItem | None:
@@ -113,6 +92,7 @@ def update_item(session: Session, item_id: UUID, patch: ItemUpdate) -> Extracted
             if analysis is not None:
                 analysis.checklist = generate_deliverables(analysis)
                 analysis.updated_at = datetime.now(timezone.utc).isoformat()
+                item = next((row for row in analysis.items if row.id == item.id), item)
         return item
 
 
@@ -120,7 +100,15 @@ def update_question(
     session: Session, question_id: UUID, patch: QuestionUpdate,
 ) -> ClarificationQuestion | None:
     with session.begin():
-        question = session.get(ClarificationQuestion, question_id)
+        question = session.scalar(
+            select(ClarificationQuestion)
+            .options(
+                selectinload(ClarificationQuestion.analysis).selectinload(Analysis.items),
+                selectinload(ClarificationQuestion.analysis).selectinload(Analysis.questions),
+                selectinload(ClarificationQuestion.related_item),
+            )
+            .where(ClarificationQuestion.id == question_id)
+        )
         if question is None:
             return None
         now = datetime.now(timezone.utc).isoformat()
@@ -129,11 +117,16 @@ def update_question(
         if patch.answer is None and patch.resolution is None:
             question.analysis.updated_at = now
             return question
+
+        prev_answer = question.answer or ""
+        prev_resolution = question.resolution or "open"
         if patch.answer is not None:
             question.answer = patch.answer.strip()
         if patch.resolution is not None:
             question.resolution = patch.resolution
         if question.resolution == "resolved":
+            if not has_valid_answer_text(question.answer):
+                raise ValueError("An answer is required to resolve a question")
             from .vagueness import find_subjective_phrases
 
             answer_text = question.answer
@@ -174,23 +167,80 @@ def update_question(
                 question.resolution = "open"
         question.history = [*(question.history or []), {
             "answer": question.answer, "resolution": question.resolution, "at": now}]
-        # Evidence and extraction classification remain unchanged; review is explicit.
-        if question.related_item:
-            item = question.related_item
-            marker = "\nClarification answers:"
-            base = item.description.split(marker)[0]
-            resolved = [q for q in question.analysis.questions
-                        if q.related_item_id == item.id and q.resolution == "resolved"]
-            description = base + (marker + "\n" + "\n".join(
-                f"{q.question} {q.answer}" for q in resolved) if resolved else "")
-            if description != item.description:
-                if item.user_status != "rejected":
-                    item.user_status = "pending"
-                item.edited_description = description
+        # Keep original wording and human edits separate from structured clarification answers.
+        if (
+            question.related_item
+            and (question.answer != prev_answer or question.resolution != prev_resolution)
+            and question.related_item.user_status != UserStatus.rejected
+        ):
+            question.related_item.user_status = UserStatus.pending
         from .deliverables import generate as generate_deliverables
         question.analysis.checklist = generate_deliverables(question.analysis)
         question.analysis.updated_at = now
         return question
+
+
+def update_project(session: Session, analysis_id: UUID, patch: ProjectUpdate) -> Analysis | None:
+    with session.begin():
+        analysis = session.scalar(_analysis_query.where(Analysis.analysis_id == analysis_id))
+        if analysis is None:
+            return None
+        if patch.project_name is not None:
+            analysis.project_name = patch.project_name.strip()
+        if patch.checklist is not None:
+            valid = {str(item.id) for item in analysis.items}
+            if any(str(ref) not in valid for row in patch.checklist for ref in row.requirement_ids):
+                raise ValueError("Checklist references an unknown requirement.")
+            previous = {row["id"]: row for row in analysis.checklist or []}
+            rows = [row.model_dump(mode="json") for row in patch.checklist]
+            for row in rows:
+                prior = previous.get(row["id"])
+                if prior and not row.get("manual"):
+                    row["edited"] = bool(
+                        row.get("edited")
+                        or prior.get("edited")
+                        or row["description"] != prior["description"]
+                        or row["category"] != prior.get("category", "General")
+                    )
+            new_ids = {row["id"] for row in rows}
+            dismissed = [
+                entry
+                for entry in (analysis.dismissed_deliverables or [])
+                if not (isinstance(entry, dict) and entry.get("id") in new_ids)
+            ]
+            known_dismissed_ids = {
+                entry["id"] for entry in dismissed if isinstance(entry, dict) and entry.get("id")
+            }
+            for prev_id, prior in previous.items():
+                if not prior.get("manual") and prev_id not in new_ids and prev_id not in known_dismissed_ids:
+                    dismissed.append({
+                        "id": prev_id,
+                        "requirement_ids": [str(ref) for ref in prior.get("requirement_ids", [])],
+                        "description": prior.get("description", ""),
+                    })
+                    known_dismissed_ids.add(prev_id)
+            analysis.dismissed_deliverables = dismissed
+            analysis.checklist = rows
+            analysis.checklist_initialized = True
+        analysis.updated_at = datetime.now(timezone.utc).isoformat()
+        return analysis
+
+
+def regenerate_deliverables(
+    session: Session, analysis_id: UUID, *, reset_dismissed: bool = False,
+) -> Analysis | None:
+    from .deliverables import generate as generate_deliverables
+
+    with session.begin():
+        analysis = session.scalar(_analysis_query.where(Analysis.analysis_id == analysis_id))
+        if analysis is None:
+            return None
+        if reset_dismissed:
+            analysis.dismissed_deliverables = []
+        analysis.checklist = generate_deliverables(analysis)
+        analysis.checklist_initialized = True
+        analysis.updated_at = datetime.now(timezone.utc).isoformat()
+        return analysis
 
 
 def delete_analysis(session: Session, analysis_id: UUID) -> bool:

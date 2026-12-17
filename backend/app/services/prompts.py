@@ -79,8 +79,9 @@ Unclear means the thread raised the point but left it open, so cite the quote th
 the uncertainty; a question is not agreement. Missing means the thread never answers it,
 so use no quote and only name the gap. Suggested is an optional AI idea with no client
 support, so never restate or paraphrase a client-stated fact, preference, question or gap.
-Return empty lists where appropriate. Omit unused optional fields on items. Never supply
-offsets, IDs, or user review decisions.
+For each item, provide a concise plain-text `summary` naming the requirement or open decision
+without inventing unsupported numbers, dates, or commitments. Return empty lists where appropriate.
+Omit unused optional fields on items. Never supply offsets, IDs, or user review decisions.
 
 Look for ambiguity in visual direction, quality targets, deadlines, quantities, budgets,
 audience and ownership. These examples are illustrative, not a whitelist: {", ".join(SUBJECTIVE_PHRASES)}.

@@ -199,3 +199,55 @@ test('complete workflow persists through the real database', async ({page}) => {
   await page.goto(url)
   await expect(page.getByRole('alert')).toContainText('Analysis not found')
 })
+
+test('stage 1 persistence: deleted deliverables stay dismissed and clarifications remain structured in real DB', async ({ page }) => {
+  await page.route('**/contract-test/api/**', async route => {
+    const url = route.request().url().replace(/http:\/\/127\.0\.0\.1:5186\/contract-test/, 'http://127.0.0.1:8018')
+    await route.fulfill({ response: await route.fetch({ url }) })
+  })
+  await page.goto('/')
+  await page.getByLabel('Project name').fill('Stage 1 DB regression')
+  await page.getByRole('textbox', { name: 'Client request', exact: true }).fill('Build a project gallery and create a contact form.')
+  await page.getByRole('button', { name: 'Analyse request', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Stage 1 DB regression' })).toBeVisible()
+
+  await page.getByRole('button', { name: /^Questions/ }).click()
+  const qCard = page.locator('.question-card').filter({ hasText: 'How many projects should the gallery display?' })
+  await qCard.getByRole('textbox').fill('Display twelve projects')
+  await qCard.getByRole('button', { name: 'Save & Resolve' }).click()
+  await expect(qCard.locator('.resolution-pill')).toHaveText('resolved')
+  await qCard.getByRole('button', { name: 'Reopen' }).click()
+  await expect(qCard.locator('.resolution-pill')).toHaveText('open')
+  await qCard.getByRole('textbox').fill('Display fifteen projects')
+  await qCard.getByRole('button', { name: 'Save & Resolve' }).click()
+  await expect(qCard.locator('.resolution-pill')).toHaveText('resolved')
+
+  await qCard.getByRole('button', { name: 'View linked requirement' }).click()
+  const card = page.locator('.requirement-card.selected')
+  await expect(card.locator('.item-description')).toHaveText('Build a project gallery')
+  await expect(card.getByText('Resolved clarifications')).toBeVisible()
+  await expect(card.getByText(/Display fifteen projects/)).toBeVisible()
+
+  await page.getByRole('button', { name: /^Deliverables/ }).click()
+  await expect(page.getByRole('checkbox')).toHaveCount(2)
+  await page.getByRole('button', { name: /Delete .*gallery/i }).click()
+  await expect(page.getByRole('checkbox')).toHaveCount(1)
+
+  await page.reload()
+  await expect(page.getByRole('checkbox')).toHaveCount(1)
+  await expect(page.getByRole('checkbox', { name: /Contact form/i })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Generate from approvals' }).click()
+  await expect(page.getByRole('checkbox')).toHaveCount(1)
+
+  await page.getByRole('button', { name: /^Requirements/ }).click()
+  await page.locator('.requirement-card.selected').getByRole('button', { name: 'Accept', exact: true }).click()
+  await page.getByRole('button', { name: /^Deliverables/ }).click()
+  await expect(page.getByRole('checkbox')).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'Export brief' }).click()
+  const md = await page.getByLabel('Markdown preview').inputValue()
+  expect(md).toContain('Contact form')
+  expect(md).not.toContain('Project gallery — Display fifteen projects')
+  await page.getByRole('button', { name: 'Close export' }).click()
+})
