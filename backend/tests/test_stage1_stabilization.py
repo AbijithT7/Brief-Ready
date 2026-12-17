@@ -1,5 +1,4 @@
 """Stage 1 stabilization regression tests covering P0-2, P0-3, P0-4, and P0-5."""
-import json
 from uuid import UUID
 
 import httpx
@@ -10,7 +9,6 @@ from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from app.database import create_database_engine
-from app.main import create_app
 from app.migrations import migrate
 from app.models import Analysis, ClarificationQuestion, ExtractedItem
 from app.schemas.extraction import GeminiExtraction
@@ -333,7 +331,7 @@ def test_p03_migration_cleans_legacy_clarification_magic_strings(tmp_path):
 
     with engine.connect() as conn:
         i1 = conn.execute(text("SELECT original_description, edited_description FROM extracted_items WHERE id = :id"), {"id": iid1}).one()
-        i2 = conn.execute(text("SELECT original_description, edited_description FROM extracted_items WHERE id = :id"), {"id": id2 if False else iid2}).one()
+        i2 = conn.execute(text("SELECT original_description, edited_description FROM extracted_items WHERE id = :id"), {"id": iid2}).one()
         assert i1 == ("Build a gallery.", None)
         assert i2 == ("Add search.", "Add instant search.")
         cols = {c["name"] for c in inspect(conn).get_columns("analyses")}

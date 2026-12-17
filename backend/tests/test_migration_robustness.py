@@ -1,8 +1,6 @@
-import pytest
 from sqlalchemy import create_engine
 from app.migrations import migrate
 from app.models import Base
-import os
 
 def test_migration_clean_and_existing_db(tmp_path):
     db_path = tmp_path / "test.db"

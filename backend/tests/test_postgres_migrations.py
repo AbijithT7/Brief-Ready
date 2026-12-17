@@ -7,7 +7,7 @@ import os
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import inspect, text
+from sqlalchemy import JSON, bindparam, inspect, text
 from sqlalchemy.orm import Session
 
 from app.database import create_database_engine
@@ -125,13 +125,21 @@ def test_postgres_upgrades_existing_legacy_tables_safely(pg_engine):
                 "history JSON NOT NULL DEFAULT '[]', priority VARCHAR, related_item_id UUID, user_status VARCHAR)"
             )
         )
+        legacy_checklist = [
+            {
+                "id": "m1",
+                "description": "Manual task",
+                "manual": True,
+                "completed": True,
+                "status": "approved",
+            }
+        ]
         conn.execute(
             text(
                 "INSERT INTO analyses (analysis_id, project_name, source_text, checklist) "
-                "VALUES (CAST(:aid AS UUID), 'Legacy Neon', 'Publish schedule.', "
-                "CAST('[{\"id\":\"m1\",\"description\":\"Manual task\",\"manual\":true,\"completed\":true,\"status\":\"approved\"}]' AS JSON))"
-            ),
-            {"aid": aid},
+                "VALUES (CAST(:aid AS UUID), 'Legacy Neon', 'Publish schedule.', :checklist)"
+            ).bindparams(bindparam("checklist", type_=JSON)),
+            {"aid": aid, "checklist": legacy_checklist},
         )
         conn.execute(
             text(

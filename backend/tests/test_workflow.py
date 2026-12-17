@@ -3,7 +3,7 @@ from app.services.pdf import render_pdf
 from sqlalchemy.orm import Session
 from app.migrations import migrate
 from app.database import create_database_engine
-from sqlalchemy import text, inspect
+from sqlalchemy import text
 
 
 def test_full_persistent_workflow(client, app):

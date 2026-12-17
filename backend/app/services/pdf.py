@@ -4,7 +4,7 @@ import re
 
 from .deliverables import is_exclusion
 from .pdf_font import load_bold_font, load_font
-from .project_document import PRIORITY_LABELS, build_brd, item_state, sections
+from .project_document import PRIORITY_LABELS, build_brd, item_state
 from .wording import deliverable_title
 
 PAGE_WIDTH = 595

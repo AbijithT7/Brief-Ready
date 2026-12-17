@@ -2,12 +2,16 @@
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+.vercel/
 
 # Python and backend artifacts
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
+venv/
 *.db
 *.db-journal
 *.db-wal

@@ -165,7 +165,7 @@ From `backend/`:
 .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
 ```
 
-- Verified: **265 passed** using temporary SQLite databases and mocked provider HTTP transports.
+- Verified: **288 passed, 2 skipped** using temporary SQLite databases and mocked provider HTTP transports (`2` PostgreSQL migration tests in `tests/test_postgres_migrations.py` run when `DATABASE_URL` or `POSTGRES_STAGING_DATABASE_URL` points to PostgreSQL).
 - Optional live provider evaluation (requires live keys in `backend/.env` and incurs API usage):
 
 ```powershell
@@ -184,7 +184,7 @@ npm run test:e2e
 
 - `npm run lint` (`oxlint`): 0 errors (5 pre-existing non-blocking warnings in `MosaicPromptTemplate.tsx`).
 - `npm run build` (`vite build`): builds production bundle into `frontend/dist/`.
-- `npm run test:e2e` (`playwright test`): **12 passed** across desktop, mobile, and API-mode projects (including PDF export and real SQLite database persistence via `backend/tests/browser_server.py`). Requires Playwright Chromium (`npx playwright install chromium`) or `PLAYWRIGHT_CHANNEL=chrome`.
+- `npm run test:e2e` (`playwright test`): **15 passed** across desktop, mobile, and API-mode projects (including PDF export and real SQLite database persistence via `backend/tests/browser_server.py`). Requires Playwright Chromium (`npx playwright install chromium`) or `PLAYWRIGHT_CHANNEL=chrome`.
 
 ## Deployment instructions
 
