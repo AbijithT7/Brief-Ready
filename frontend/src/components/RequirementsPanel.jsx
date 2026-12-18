@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { ArrowUpRight, ChevronDown, ChevronRight, Layers3, Pencil, Quote } from 'lucide-react'
 import { classifications } from '../utils/review'
-import PixelHeading from './PixelHeading'
 import { DecisionButtons, ReviewStatus, TextEditor } from './ReviewControls'
 import { EmptyState } from './States'
 
@@ -84,22 +83,37 @@ export default function RequirementsPanel({ analysis, notes, filter, onFilter, s
       <div className="panel-heading">
         <div className="icon-heading">
           <span className="icon-tile"><Layers3 size={18} /></span>
-          <h2 id="requirements-title"><PixelHeading>Requirements</PixelHeading></h2>
+          <h2 id="requirements-title">Requirements</h2>
         </div>
         <span className="count">{items.length}</span>
       </div>
       {items.length ? (
         <>
-          <div className="filter-row">
-            <label htmlFor="class-filter">AI classification</label>
-            <select id="class-filter" value={filter} onChange={e => onFilter(e.target.value)}>
-              <option value="all">All classifications ({items.length})</option>
-              {Object.entries(classifications).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label} ({items.filter(item => item.status === value).length})
-                </option>
-              ))}
-            </select>
+          <div className="classification-pills" role="tablist" aria-label="Filter by AI classification">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'all'}
+              className={`class-pill all${filter === 'all' ? ' active' : ''}`}
+              onClick={() => onFilter('all')}
+            >
+              All <span className="pill-count">{items.length}</span>
+            </button>
+            {Object.entries(classifications).map(([value, label]) => {
+              const count = items.filter(item => item.status === value).length
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === value}
+                  className={`class-pill ${value}${filter === value ? ' active' : ''}`}
+                  onClick={() => onFilter(value)}
+                >
+                  {label} <span className="pill-count">{count}</span>
+                </button>
+              )
+            })}
           </div>
           <div className="groups">
             {Object.entries(classifications)
@@ -107,7 +121,7 @@ export default function RequirementsPanel({ analysis, notes, filter, onFilter, s
               .map(([key, title]) => {
                 const group = items.filter(item => item.status === key)
                 return (
-                  <section key={key} className="requirement-group" aria-label={title}>
+                  <section key={key} className={`requirement-group group-${key}`} aria-label={title}>
                     <h3 className={'group-title ' + key}>
                       <span className="classification-dot" />{title}<span>{group.length}</span>
                     </h3>

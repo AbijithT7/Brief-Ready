@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     analysis_rate_window_seconds: int = Field(default=60, gt=0)
     guide_api_key: SecretStr | None = Field(default=None, repr=False)
     guide_model: str = ""
+    agentrouter_api_key: SecretStr | None = Field(default=None, repr=False)
+    agentrouter_base_url: str = "https://agentrouter.org/v1"
+    briefly_model: str = ""
+    briefly_timeout_seconds: int = Field(default=45, gt=0)
     demo_email: str = "judge@briefready.example"
     demo_password: SecretStr | None = Field(default=None, repr=False)
     session_seconds: int = Field(default=28800, gt=0)
@@ -72,4 +76,12 @@ class Settings(BaseSettings):
     def _normalize_fallback_provider(cls, value: object) -> object:
         if isinstance(value, str):
             return value.strip().lower() or None
+        return value
+
+    @field_validator("agentrouter_base_url", mode="before")
+    @classmethod
+    def _normalize_agentrouter_base_url(cls, value: object) -> object:
+        if isinstance(value, str):
+            raw = value.strip().rstrip("/")
+            return raw or "https://agentrouter.org/v1"
         return value

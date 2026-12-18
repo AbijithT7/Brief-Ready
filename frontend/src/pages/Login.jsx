@@ -6,14 +6,18 @@ import { Loading } from '../components/States'
 import { request } from '../services/api'
 import { safeDestination } from '../services/session'
 
-function authError(status, register) {
+function authError(failure, register) {
+  const status = failure?.status
+  if (!status) {
+    return failure?.message || 'Could not reach the BriefReady backend. Make sure the backend server is running and try again.'
+  }
   if (status === 429) return 'Too many attempts. Wait a moment and try again.'
   if (register && status === 409) return 'This email is unavailable. Sign in or use a different email.'
-  if (register && status === 422) return 'Enter a valid email and a password of at least 12 characters.'
+  if (register && status === 422) return failure?.message || 'Enter a valid email and a password of at least 12 characters.'
   if (!register && (status === 401 || status === 422)) return 'Email or password is incorrect.'
-  return register
+  return failure?.message || (register
     ? 'We couldn’t create your account. Please try again.'
-    : 'We couldn’t sign you in. Please try again.'
+    : 'We couldn’t sign you in. Please try again.')
 }
 
 export default function Login({ initialRegister = false }) {
@@ -25,6 +29,7 @@ export default function Login({ initialRegister = false }) {
   const [password, setPassword] = useState('')
   const [demo, setDemo] = useState(null)
   const [demoLoading, setDemoLoading] = useState(true)
+  const [demoError, setDemoError] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -35,14 +40,51 @@ export default function Login({ initialRegister = false }) {
     if (status === 'loading' || status === 'authenticated') return
     request('/api/auth/demo', { signal: controller.signal })
       .then(data => {
-        if (data?.email && data?.password) setDemo(data)
+        if (data?.email && data?.password) {
+          setDemo(data)
+          setDemoError('')
+        } else {
+          setDemoError('Demo access is not configured on the backend.')
+        }
       })
-      .catch(() => {})
+      .catch(err => {
+        if (!controller.signal.aborted) {
+          setDemoError(err?.status ? 'Demo credentials are currently unavailable.' : 'Could not reach the backend server to load demo credentials.')
+        }
+      })
       .finally(() => {
         if (!controller.signal.aborted) setDemoLoading(false)
       })
     return () => controller.abort()
   }, [status])
+
+  async function retryDemo() {
+    setDemoLoading(true)
+    setDemoError('')
+    try {
+      const data = await request('/api/auth/demo')
+      if (data?.email && data?.password) setDemo(data)
+      else setDemoError('Demo access is not configured on the backend.')
+    } catch (err) {
+      setDemoError(err?.status ? 'Demo credentials are currently unavailable.' : 'Could not reach the backend server to load demo credentials.')
+    } finally {
+      setDemoLoading(false)
+    }
+  }
+
+  async function enterDemo() {
+    if (busy || status === 'loading') return
+    setBusy(true)
+    setError('')
+    try {
+      const data = await request('/api/auth/demo', { method: 'POST' })
+      login(data)
+      navigate(destination, { replace: true })
+    } catch (failure) {
+      setError(authError(failure, false))
+      setBusy(false)
+    }
+  }
 
   if (status === 'authenticated' && !busy) {
     return <Navigate to={destination} replace />
@@ -60,7 +102,7 @@ export default function Login({ initialRegister = false }) {
       login(data)
       navigate(destination, { replace: true })
     } catch (failure) {
-      setError(authError(failure.status, register))
+      setError(authError(failure, register))
       setBusy(false)
     }
   }
@@ -102,6 +144,11 @@ export default function Login({ initialRegister = false }) {
               required minLength={register ? 12 : 1} maxLength={256}
               placeholder={register ? 'At least 12 characters' : undefined}
               value={password} onChange={event => setPassword(event.target.value)} />
+            {register && (
+              <small style={{ color: password.length >= 12 ? '#86efac' : 'var(--muted)', fontSize: '0.78rem' }}>
+                {password.length >= 12 ? 'Password length looks good.' : `Use at least 12 characters (${password.length}/12).`}
+              </small>
+            )}
           </label>
           {error && <p className="account-error" role="alert">{error}</p>}
           <button type="submit" className="button primary" disabled={busy}>
@@ -116,10 +163,24 @@ export default function Login({ initialRegister = false }) {
                 <div><dt>Demo email:</dt><dd>{demo.email}</dd></div>
                 <div><dt>Demo password:</dt><dd>{demo.password}</dd></div>
               </dl>
-            ) : <p role="status">{demoLoading ? 'Loading demo credentials…' : 'Demo credentials are currently unavailable.'}</p>}
-            <button type="button" className="button secondary" disabled={busy || !demo} onClick={fillDemoCredentials}>
-              Fill Demo Credentials
-            </button>
+            ) : (
+              <p role="status">
+                {demoLoading ? 'Loading demo credentials…' : demoError || 'Demo credentials are currently unavailable.'}{' '}
+                {!demoLoading && (
+                  <button type="button" className="text-button" onClick={retryDemo} style={{ textDecoration: 'underline' }}>
+                    Retry
+                  </button>
+                )}
+              </p>
+            )}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              <button type="button" className="button primary" disabled={busy || !demo} onClick={enterDemo}>
+                Try Demo Workspace
+              </button>
+              <button type="button" className="button secondary" disabled={busy || !demo} onClick={fillDemoCredentials}>
+                Fill Demo Credentials
+              </button>
+            </div>
           </section>
         )}
         <button type="button" className="button account-switch" disabled={busy} onClick={switchMode}>

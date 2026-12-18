@@ -5,11 +5,11 @@ import { useAuth } from '../auth/AuthContext'
 import { EXAMPLE_ID } from '../data/example'
 import AccountMenu from './AccountMenu'
 import BrandLogo from './BrandLogo'
-import GuideMascot from './GuideMascot'
+import BrieflyChat from './BrieflyChat'
 
 export default function Layout() {
   const { pathname, key } = useLocation()
-  const { user, isAuthenticated, isDemo, isLoading } = useAuth()
+  const { isAuthenticated, isDemo, isLoading } = useAuth()
   const [openFor, setOpenFor] = useState(null)
   const menuOpen = openFor === key
   const navRef = useRef(null)
@@ -103,7 +103,7 @@ export default function Layout() {
           </nav>
         </div>
       </footer>
-      <GuideMascot key={pathname + ':' + (user?.owner || 'public')} />
+      <BrieflyChat />
     </div>
   )
 }

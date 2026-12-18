@@ -3,6 +3,7 @@ import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import ProtectedRoute from './auth/ProtectedRoute'
 import Layout from './components/Layout'
+import { BrieflyProvider } from './context/BrieflyContext'
 import { EmptyState, Loading } from './components/States'
 import { EXAMPLE_ID } from './data/example'
 import AccountSettings from './pages/AccountSettings'
@@ -13,6 +14,8 @@ import NewBrief from './pages/NewBrief'
 import Workspace from './pages/Workspace'
 import WorkspaceHub from './pages/WorkspaceHub'
 import './App.css'
+import './styles/product-theme.css'
+import './styles/briefly.css'
 
 const EMPTY_DRAFT = { project_name: '', source_text: '', project_type: 'Website' }
 
@@ -59,5 +62,13 @@ function AppRoutes() {
 }
 
 export default function App() {
-  return <BrowserRouter><AuthProvider><AppRoutes /></AuthProvider></BrowserRouter>
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <BrieflyProvider>
+          <AppRoutes />
+        </BrieflyProvider>
+      </AuthProvider>
+    </BrowserRouter>
+  )
 }

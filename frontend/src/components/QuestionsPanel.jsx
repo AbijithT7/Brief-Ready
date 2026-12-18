@@ -4,7 +4,6 @@ import { priorities } from '../utils/review'
 import { useResource } from '../hooks/useResource'
 import { getSimulationCandidates } from '../services/api'
 import MisunderstandingSimulator from './MisunderstandingSimulator'
-import PixelHeading from './PixelHeading'
 import { EmptyState, ErrorMessage } from './States'
 
 function formatTimestamp(iso) {
@@ -133,7 +132,7 @@ export default function QuestionsPanel({
       <div className="panel-heading">
         <div className="icon-heading">
           <span className="icon-tile"><MessagesSquare size={18} /></span>
-          <h2 id="questions-title"><PixelHeading>Clarifications</PixelHeading></h2>
+          <h2 id="questions-title">Clarifications</h2>
         </div>
         <span className="count">{questions.length}</span>
       </div>

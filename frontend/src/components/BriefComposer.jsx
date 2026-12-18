@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, FileInput, FilePlus2, LoaderCircle } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
+import { useBriefly } from '../context/BrieflyContext'
+import BrieflyCallout from './BrieflyCallout'
 import { ErrorMessage } from './States'
 import { EXAMPLE_NAME, EXAMPLE_SOURCE, isExampleSource } from '../data/example'
 import { createAnalysis, mockMode } from '../services/api'
@@ -15,8 +17,39 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
   const requestRef = useRef(null)
   const submission = useRef(null)
   const navigate = useNavigate()
+  const { setPageContext, setMood, setStatusNote, flashMood } = useBriefly()
 
   useEffect(() => () => submission.current?.abort(), [])
+
+  // Keep Briefly aware of the live draft text so she can advise before analysis
+  useEffect(() => {
+    setPageContext({
+      page: 'new',
+      activeSection: 'composer',
+      analysis: null,
+      draft: {
+        project_name: draft.project_name || '',
+        project_type: draft.project_type || 'Website',
+        source_text: draft.source_text || '',
+      },
+      jumpHandlers: null,
+    })
+  }, [draft.project_name, draft.project_type, draft.source_text, setPageContext])
+
+  useEffect(() => {
+    if (busy) {
+      setMood('analysing')
+      setStatusNote('Analysing client message…')
+    } else if (error) {
+      setMood('confused')
+      setStatusNote('Let’s fix that quick issue')
+    } else if (loaded) {
+      flashMood('success', 'Example loaded!', 2500)
+    } else {
+      setMood('welcome')
+      setStatusNote('')
+    }
+  }, [busy, error, loaded, setMood, setStatusNote, flashMood])
 
   useEffect(() => {
     if (!autoFocusField) return
@@ -86,6 +119,21 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
           <FileInput size={14} />Load example
         </button>
       </div>
+      <BrieflyCallout
+        mood={busy ? 'analysing' : error ? 'confused' : loaded ? 'success' : draft.source_text.trim() ? 'speaking' : 'welcome'}
+        title={busy ? 'Briefly is analysing your message…' : error ? 'Briefly spotted a quick hiccup' : 'Briefly tip'}
+        body={
+          busy
+            ? 'Checking for confirmed requirements, vague terms, missing details, and follow-up questions.'
+            : error
+              ? 'Check the highlighted note below, then send it right back and I’ll run the analysis.'
+              : draft.source_text.trim()
+                ? 'Looks like you have a draft ready! Ask me to spot missing details or tighten the client brief before analysing.'
+                : 'Include emails, goals, timelines, or rough notes — I’ll help turn it into an evidence-backed project brief.'
+        }
+        actionLabel={busy ? null : 'Ask Briefly'}
+        compact
+      />
       <form onSubmit={submit} noValidate>
         <div className="form-body">
           <div className="field">

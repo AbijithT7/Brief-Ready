@@ -3,7 +3,6 @@ import { ListChecks, Pencil, Plus, Trash2 } from 'lucide-react'
 import { newId } from '../utils/id'
 import { checklistItems, deliverableCategories } from '../utils/review'
 import AcceptanceCriteria from './AcceptanceCriteria'
-import PixelHeading from './PixelHeading'
 import { EmptyState } from './States'
 
 function DeliverableEditor({ label, initialText = '', initialCategory = 'Implementation', saveLabel = 'Save changes', busy, onSave, onCancel }) {
@@ -69,7 +68,7 @@ export default function DeliverablesPanel({ analysis, notes, busy, changeNotes, 
       <div className="panel-heading">
         <div className="icon-heading">
           <span className="icon-tile"><ListChecks size={18} /></span>
-          <h2 id="deliverables-title"><PixelHeading>Deliverables</PixelHeading></h2>
+          <h2 id="deliverables-title">Deliverables</h2>
         </div>
         <span className="count">{tasks.length}</span>
       </div>

@@ -359,3 +359,19 @@ export function attachCriterionEvidence(id, criterion, fields) {
     method: 'POST', body: { expected_revision: criterion.revision, ...fields },
   })
 }
+
+export function getAssistantStatus(signal) {
+  return request('/api/assistant/status', { signal })
+}
+
+export function askProjectAssistant(analysisId, payload, signal) {
+  return request(`/api/analyses/${pathId(analysisId)}/assistant`, {
+    method: 'POST', body: payload, signal,
+  })
+}
+
+export function askGeneralAssistant(payload, signal) {
+  return request('/api/assistant', {
+    method: 'POST', body: payload, signal,
+  })
+}

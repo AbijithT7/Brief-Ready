@@ -4,7 +4,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
-from pydantic import BaseModel, Field
 
 from ..database import get_session
 from ..models import Analysis, ClarificationQuestion, ExtractedItem
@@ -18,6 +17,11 @@ from ..schemas.analysis import (
     ItemUpdate,
     QuestionUpdate,
     ProjectUpdate,
+)
+from ..schemas.assistant import (
+    AssistantQuestion,
+    AssistantResponse,
+    AssistantStatusResponse,
 )
 from ..services import analyses
 from ..services.markdown import render_markdown
@@ -189,15 +193,61 @@ def export_example(payload: AnalysisResponse):
     return Response(render_pdf(payload), media_type="application/pdf")
 
 
-class AssistantQuestion(BaseModel):
-    question: str = Field(min_length=1, max_length=400)
-
-
-@router.post("/analyses/{analysis_id}/assistant")
-def ask_assistant(analysis_id: UUID, payload: AssistantQuestion, request: Request, session: SessionDep):
-    from ..services.guide import answer
+def _check_guide_rate_limit(request: Request, session: Session) -> None:
     retry = request.app.state.guide_rate_limiter.retry_after(session.info["owner"])
     if retry:
-        raise HTTPException(429, "Please wait before asking another question.", headers={"Retry-After": str(retry)})
+        raise HTTPException(
+            429,
+            "Briefly needs a quick breather — please wait before asking another question.",
+            headers={"Retry-After": str(retry)},
+        )
+
+
+@router.get("/assistant/status", response_model=AssistantStatusResponse)
+def get_assistant_status(request: Request):
+    from ..services.guide import assistant_status
+
+    configured, provider = assistant_status(request.app.state.settings)
+    return AssistantStatusResponse(configured=configured, provider=provider)
+
+
+@router.post("/assistant", response_model=AssistantResponse, responses={**_EXTRACTION_ERRORS, **_RATE_LIMITED})
+def ask_general_assistant(payload: AssistantQuestion, request: Request, session: SessionDep):
+    from ..services.guide import respond_general
+
+    _check_guide_rate_limit(request, session)
+    saved = list(analyses.list_analyses(session, limit=25, offset=0))
+    try:
+        reply, provider = respond_general(
+            payload.question,
+            request.app.state.settings,
+            analyses=saved,
+            history=payload.history,
+            page_context=payload.context,
+        )
+    except ExtractionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+    return AssistantResponse(**reply.model_dump(), provider=provider)
+
+
+@router.post(
+    "/analyses/{analysis_id}/assistant",
+    response_model=AssistantResponse,
+    responses={**_NOT_FOUND, **_EXTRACTION_ERRORS, **_RATE_LIMITED},
+)
+def ask_assistant(analysis_id: UUID, payload: AssistantQuestion, request: Request, session: SessionDep):
+    from ..services.guide import respond_for_project
+
+    _check_guide_rate_limit(request, session)
     analysis = get_analysis(analysis_id, session)
-    return {"answer": answer(analysis, payload.question, request.app.state.settings)}
+    try:
+        reply, provider = respond_for_project(
+            analysis,
+            payload.question,
+            request.app.state.settings,
+            history=payload.history,
+            page_context=payload.context,
+        )
+    except ExtractionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+    return AssistantResponse(**reply.model_dump(), provider=provider)

@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react'
 import { AlignLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Link2, Quote } from 'lucide-react'
-import PixelHeading from './PixelHeading'
 
 export default function SourcePanel({ source, range, hint, index, total, onStep, expanded, onToggle }) {
   const body = useRef(null)
@@ -22,7 +21,7 @@ export default function SourcePanel({ source, range, hint, index, total, onStep,
       <div className="panel-heading">
         <div className="icon-heading">
           <span className="icon-tile"><AlignLeft size={18} /></span>
-          <h2 id="source-title"><PixelHeading>Original request</PixelHeading></h2>
+          <h2 id="source-title">Original request</h2>
         </div>
         <button type="button" className="text-button source-disclosure" aria-expanded={expanded} aria-controls="full-source" onClick={onToggle}>
           {expanded ? <>Collapse <ChevronUp size={15} /></> : <>Read full text <ChevronDown size={15} /></>}

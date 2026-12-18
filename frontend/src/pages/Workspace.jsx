@@ -1,7 +1,8 @@
-import { useCallback, useRef, useState } from 'react'
-import { ArrowLeft, ArrowUpRight, FileDown, FlaskConical, Highlighter, History, Layers3, ListChecks, MessagesSquare } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowUpRight, FileDown, FlaskConical, Highlighter, History, Layers3, ListChecks, MessagesSquare, Sparkles } from 'lucide-react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { useBriefly } from '../context/BrieflyContext'
 import DeliverablesPanel from '../components/DeliverablesPanel'
 import ExportDialog from '../components/ExportDialog'
 import PixelHeading from '../components/PixelHeading'
@@ -30,6 +31,7 @@ function revealItem(id) {
 function ReviewWorkspace({ initial }) {
   const { isDemo } = useAuth()
   const { state } = useLocation()
+  const { setPageContext, clearPageContext, setMood, setStatusNote, flashMood, openAssistant } = useBriefly()
   const backToWorkspace = state?.from === '/workspace'
   const [analysis, setAnalysis] = useState(initial.analysis)
   const [notes, setNotes] = useState(initial.notes)
@@ -81,6 +83,40 @@ function ReviewWorkspace({ initial }) {
     }, { preventScrollReset: true, state })
   }
 
+  // Register live analysis context & jump actions with Briefly
+  useEffect(() => {
+    setPageContext({
+      page: 'workspace-detail',
+      activeSection: view,
+      analysis,
+      draft: null,
+      jumpHandlers: {
+        openItem: itemId => {
+          setFilter('all')
+          setSelectedId(itemId)
+          changeView('requirements')
+          revealItem(itemId)
+        },
+        openQuestion: questionId => {
+          changeView('questions')
+          if (questionId) {
+            requestAnimationFrame(() => {
+              document.getElementById('question-' + questionId)?.scrollIntoView({ block: 'center' })
+            })
+          }
+        },
+        openTerm: termText => {
+          const idx = analysis.vague_terms.findIndex(t => t.term.toLowerCase() === termText.toLowerCase())
+          if (idx >= 0) setTermIndex(idx)
+          changeView('terms')
+        },
+      },
+    })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analysis, view, setPageContext])
+
+  useEffect(() => () => clearPageContext('workspace-detail'), [clearPageContext])
+
   function revealSource() {
     setSourceExpanded(true)
     requestAnimationFrame(() => {
@@ -117,9 +153,11 @@ function ReviewWorkspace({ initial }) {
           originals: { ...current.originals, [record.id]: current.originals[record.id] ?? record.original_description ?? record.description },
         }))
       }
+      flashMood('success', 'Brief updated!', 2800)
       return updated
     } catch (err) {
       setError(err.message)
+      flashMood('confused', 'Couldn’t save change', 3500)
       return null
     } finally {
       saving.current = false
@@ -151,13 +189,17 @@ function ReviewWorkspace({ initial }) {
     if (saving.current) return
     saving.current = true
     setBusy(true)
+    setMood('analysing')
+    setStatusNote('Generating deliverables…')
     try {
       const updated = await generateDeliverables(id)
       setAnalysis(updated)
       setNotes(current => ({ ...current, tasks: updated.checklist }))
       setError('')
+      flashMood('success', 'Deliverables updated!', 3000)
     } catch (err) {
       setError(err.message)
+      flashMood('confused', 'Couldn’t generate deliverables', 3500)
     } finally {
       saving.current = false
       setBusy(false)
@@ -168,39 +210,77 @@ function ReviewWorkspace({ initial }) {
     ? <Link className="button secondary small" to={`/analyses/${EXAMPLE_ID}`}>Explore example <ArrowUpRight size={15} /></Link>
     : null
 
+  const totalItems = analysis.items.length
+  const reviewedCount = analysis.items.filter(item => item.user_status !== 'pending').length
+  const reviewPct = totalItems ? Math.round((reviewedCount / totalItems) * 100) : 0
+  const breakdown = {
+    confirmed: analysis.items.filter(item => item.status === 'confirmed').length,
+    unclear: analysis.items.filter(item => item.status === 'unclear').length,
+    missing: analysis.items.filter(item => item.status === 'missing').length,
+    suggested: analysis.items.filter(item => item.status === 'suggested').length,
+  }
+
   return (
     <div className="workspace">
       <Link to={backToWorkspace ? '/workspace' : '/library'} className="back-link">
         <ArrowLeft size={15} />{backToWorkspace ? 'Back to workspace' : 'Brief library'}
       </Link>
-      <div className="page-title-row workspace-heading">
-        <div>
-          <div className="workspace-title"><h1><PixelHeading>{analysis.project_name}</PixelHeading></h1></div>
-          <div className="workspace-meta">
-            {analysis.demo_kind && (
-              <span className="sample-badge">
-                <FlaskConical size={13} />
-                {analysis.demo_kind === 'draft' ? 'Unanalysed draft' : 'Example data'}
+      <header className="workspace-header-card">
+        <div className="page-title-row workspace-heading">
+          <div>
+            <span className="page-eyebrow">Project brief analysis</span>
+            <div className="workspace-title"><h1><PixelHeading>{analysis.project_name}</PixelHeading></h1></div>
+            <div className="workspace-meta">
+              {analysis.demo_kind && (
+                <span className="sample-badge">
+                  <FlaskConical size={13} />
+                  {analysis.demo_kind === 'draft' ? 'Unanalysed draft' : 'Example data'}
+                </span>
+              )}
+              <span>
+                {analysis.demo_kind === 'draft'
+                  ? 'Custom request saved in this browser'
+                  : `${reviewedCount} of ${totalItems} requirements reviewed`}
               </span>
+            </div>
+          </div>
+          <div className="inline-actions">
+            <button type="button" className="button accent-violet" onClick={() => openAssistant()}>
+              <Sparkles size={16} />Ask Briefly
+            </button>
+            {!mockMode && analysis.analysis_id !== EXAMPLE_ID && (
+              <button type="button" className="button secondary" disabled={busy} onClick={() => setScopeReview({})}>
+                <History size={16} />Scope Time Machine
+              </button>
             )}
-            <span>
-              {analysis.demo_kind === 'draft'
-                ? 'Custom request saved in this browser'
-                : `${analysis.items.filter(item => item.user_status !== 'pending').length} of ${analysis.items.length} requirements reviewed`}
-            </span>
+            <button type="button" className="button primary" disabled={busy} onClick={() => setExportOpen(true)}>
+              <FileDown size={16} />Export brief
+            </button>
           </div>
         </div>
-        <div className="inline-actions">
-          {!mockMode && analysis.analysis_id !== EXAMPLE_ID && (
-            <button type="button" className="button secondary" disabled={busy} onClick={() => setScopeReview({})}>
-              <History size={16} />Scope Time Machine
-            </button>
-          )}
-          <button type="button" className="button primary" disabled={busy} onClick={() => setExportOpen(true)}>
-            <FileDown size={16} />Export brief
-          </button>
-        </div>
-      </div>
+
+        {totalItems > 0 && (
+          <div className="workspace-breakdown">
+            <div className="workspace-breakdown-row">
+              <div className="breakdown-legend" aria-label="Requirement breakdown">
+                <span><i className="legend-dot confirmed" />Confirmed <strong>{breakdown.confirmed}</strong></span>
+                <span><i className="legend-dot unclear" />Unclear <strong>{breakdown.unclear}</strong></span>
+                <span><i className="legend-dot missing" />Missing <strong>{breakdown.missing}</strong></span>
+                {breakdown.suggested > 0 && (
+                  <span><i className="legend-dot suggested" />Suggested <strong>{breakdown.suggested}</strong></span>
+                )}
+              </div>
+              <span className="workspace-review-pct">Review completion <strong>{reviewPct}%</strong></span>
+            </div>
+            <div className="segmented-bar" aria-label="Classification distribution">
+              {breakdown.confirmed > 0 && <span className="seg-confirmed" style={{ width: `${(breakdown.confirmed / totalItems) * 100}%` }} />}
+              {breakdown.unclear > 0 && <span className="seg-unclear" style={{ width: `${(breakdown.unclear / totalItems) * 100}%` }} />}
+              {breakdown.missing > 0 && <span className="seg-missing" style={{ width: `${(breakdown.missing / totalItems) * 100}%` }} />}
+              {breakdown.suggested > 0 && <span className="seg-suggested" style={{ width: `${(breakdown.suggested / totalItems) * 100}%` }} />}
+            </div>
+          </div>
+        )}
+      </header>
 
       <nav className="section-nav" aria-label="Brief sections">
         {sections.map(([key, label, Icon]) => (

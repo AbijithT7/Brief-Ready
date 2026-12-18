@@ -1,6 +1,5 @@
 import { ArrowUpRight, ChevronDown, ChevronRight, Highlighter, MessagesSquare } from 'lucide-react'
 import { termReason } from '../utils/review'
-import PixelHeading from './PixelHeading'
 import { EmptyState } from './States'
 
 export default function VagueTermsPanel({ terms, questions = [], selected, onSelect, linked, showEvidence, onOpenQuestions }) {
@@ -9,7 +8,7 @@ export default function VagueTermsPanel({ terms, questions = [], selected, onSel
       <div className="panel-heading">
         <div className="icon-heading">
           <span className="icon-tile"><Highlighter size={18} /></span>
-          <h2 id="terms-title"><PixelHeading>Vague terms</PixelHeading></h2>
+          <h2 id="terms-title">Vague terms</h2>
         </div>
         <span className="count">{terms.length}</span>
       </div>
