@@ -1,22 +1,24 @@
 """PostgreSQL / Neon staging migration robustness tests.
 
-Runs when POSTGRES_STAGING_DATABASE_URL (or a postgresql:// DATABASE_URL) is set.
-Uses isolated schemas/tables or cleaned test tables and never touches production data.
+Runs against an operator-verified staging branch set in POSTGRES_STAGING_DATABASE_URL.
+Use a direct connection. Each test creates and drops a schema with a unique name.
 """
 import os
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import JSON, bindparam, inspect, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
+from app.config import Settings
 from app.database import create_database_engine
 from app.migrations import migrate
-from app.models import Analysis, Base, ClarificationQuestion, ExtractedItem
+from app.models import Analysis, ClarificationQuestion, ExtractedItem
 
 
 def _postgres_url() -> str | None:
-    url = os.environ.get("POSTGRES_STAGING_DATABASE_URL") or os.environ.get("DATABASE_URL") or ""
+    url = os.environ.get("POSTGRES_STAGING_DATABASE_URL") or ""
     if url.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
         return url
     return None
@@ -24,15 +26,24 @@ def _postgres_url() -> str | None:
 
 pytestmark = pytest.mark.skipif(
     _postgres_url() is None,
-    reason="Set DATABASE_URL or POSTGRES_STAGING_DATABASE_URL to a Neon staging PostgreSQL database to run.",
+    reason="Set POSTGRES_STAGING_DATABASE_URL to a Neon staging PostgreSQL database to run.",
 )
 
 
 @pytest.fixture
 def pg_engine():
-    schema = f"stage1_verify_{uuid4().hex[:10]}"
+    schema = f"briefready_verify_{uuid4().hex}"
     base_url = _postgres_url()
     assert base_url is not None
+    staging = make_url(base_url)
+    app_database = make_url(Settings().database_url)
+    if staging.host and app_database.host and (
+        staging.host.split(".", 1)[0].removesuffix("-pooler")
+        == app_database.host.split(".", 1)[0].removesuffix("-pooler")
+    ):
+        pytest.fail("Staging must use a different endpoint from the configured application database.")
+    if staging.host and staging.host.split(".", 1)[0].endswith("-pooler"):
+        pytest.fail("Use the direct staging endpoint so the isolated schema stays selected.")
     admin_engine = create_database_engine(base_url)
     with admin_engine.begin() as conn:
         conn.execute(text(f'CREATE SCHEMA "{schema}"'))
@@ -42,8 +53,14 @@ def pg_engine():
 
     @event.listens_for(engine, "connect")
     def _set_search_path(dbapi_conn, _record):
-        with dbapi_conn.cursor() as cur:
-            cur.execute(f'SET search_path TO "{schema}"')
+        # Keep the search path when an application session rolls back.
+        autocommit = dbapi_conn.autocommit
+        dbapi_conn.autocommit = True
+        try:
+            with dbapi_conn.cursor() as cur:
+                cur.execute(f'SET search_path TO "{schema}"')
+        finally:
+            dbapi_conn.autocommit = autocommit
 
     try:
         yield engine
@@ -55,13 +72,16 @@ def pg_engine():
 
 
 def test_postgres_fresh_schema_advisory_lock_json_and_idempotency(pg_engine):
-    Base.metadata.create_all(pg_engine)
-    migrate(pg_engine)
-    migrate(pg_engine)  # Idempotent
+    migrate(pg_engine, initialize=True)
+    migrate(pg_engine, initialize=True)
 
     with pg_engine.connect() as conn:
         tables = set(inspect(conn).get_table_names())
-        assert {"analyses", "extracted_items", "vague_terms", "clarification_questions"} <= tables
+        assert {
+            "analyses", "extracted_items", "vague_terms", "clarification_questions",
+            "accounts", "login_sessions", "scope_versions", "scope_submissions",
+            "ambiguity_simulations", "verification_criteria",
+        } <= tables
         locked = conn.execute(text("SELECT pg_try_advisory_xact_lock(728391)")).scalar()
         assert locked is True
 
@@ -95,7 +115,61 @@ def test_postgres_fresh_schema_advisory_lock_json_and_idempotency(pg_engine):
         assert loaded.items[0].revision_context["superseded_quotes"] == ["Use Stripe for payments."]
 
 
-def test_postgres_upgrades_existing_legacy_tables_safely(pg_engine):
+def test_postgres_scope_approval_serializes_competing_writes(pg_engine):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.models import ScopeSubmission
+    from app.services import scope_history
+
+    migrate(pg_engine, initialize=True)
+    owner = str(uuid4())
+    with Session(pg_engine, expire_on_commit=False, info={"owner": owner}) as session:
+        quote = "Build a calendar."
+        project = Analysis(project_name="Calendar", source_text=quote, owner=owner, items=[
+            ExtractedItem(
+                category="deliverable", original_description=quote, status="confirmed",
+                evidence_quote=quote, start_offset=0, end_offset=len(quote), user_status="accepted",
+            ),
+        ])
+        session.add(project)
+        session.commit()
+        project_id = project.analysis_id
+        scope_history.publish_baseline(session, project_id)
+        attempts = []
+        for name in ("Audit log", "Search"):
+            submission_id, change_id = uuid4(), uuid4()
+            session.add(ScopeSubmission(
+                id=submission_id, analysis_id=project_id, base_version=1, review_version=1,
+                source_text=name, source_digest=name, submitted_at=scope_history.now(), submitted_by=owner,
+                changes=[{
+                    "id": str(change_id), "previous_requirement": None, "classification": "new",
+                    "proposed_requirement": {"id": str(uuid4()), "description": name}, "status": "pending",
+                }],
+            ))
+            attempts.append((submission_id, change_id))
+        session.commit()
+
+    gate = Barrier(2)
+
+    def approve(attempt):
+        with Session(pg_engine, info={"owner": owner}) as session:
+            gate.wait(timeout=10)
+            try:
+                scope_history.review(session, project_id, *attempt, "approved", 1)
+            except scope_history.ScopeError as exc:
+                return exc.status_code
+            return 200
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(approve, attempts)) == [200, 409]
+    with Session(pg_engine) as session:
+        assert [row.version for row in session.scalars(scope_history.versions(project_id))] == [2, 1]
+        assert len(scope_history.latest(session, project_id).requirements) == 2
+
+
+@pytest.mark.parametrize("has_answer_history", [False, True])
+def test_postgres_upgrades_existing_legacy_tables_safely(pg_engine, has_answer_history):
     aid = str(uuid4())
     iid1 = str(uuid4())
     iid2 = str(uuid4())
@@ -124,6 +198,11 @@ def test_postgres_upgrades_existing_legacy_tables_safely(pg_engine):
                 "question TEXT, answer TEXT NOT NULL DEFAULT '', resolution VARCHAR NOT NULL DEFAULT 'open', "
                 "history JSON NOT NULL DEFAULT '[]', priority VARCHAR, related_item_id UUID, user_status VARCHAR)"
             )
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE vague_terms (id UUID PRIMARY KEY, "
+            "analysis_id UUID REFERENCES analyses(analysis_id) ON DELETE CASCADE, "
+            "term VARCHAR, context TEXT, question TEXT)"
         )
         legacy_checklist = [
             {
@@ -162,6 +241,14 @@ def test_postgres_upgrades_existing_legacy_tables_safely(pg_engine):
             ),
             {"qid": qid, "aid": aid, "iid": iid1},
         )
+        conn.execute(text(
+            "INSERT INTO vague_terms (id, analysis_id, term, context, question) "
+            "VALUES (:vid, :aid, 'instant', 'Add instant search.', 'How fast?')"
+        ), {"vid": uuid4(), "aid": UUID(aid)})
+        if not has_answer_history:
+            conn.exec_driver_sql(
+                "ALTER TABLE clarification_questions DROP COLUMN answer, DROP COLUMN resolution, DROP COLUMN history"
+            )
 
     migrate(pg_engine)
     migrate(pg_engine)  # Idempotent
@@ -174,3 +261,80 @@ def test_postgres_upgrades_existing_legacy_tables_safely(pg_engine):
         by_id = {str(it.id): it for it in migrated.items}
         assert by_id[iid1].edited_description is None
         assert by_id[iid2].edited_description == "Add instant search."
+        assert migrated.questions[0].answer == ("Monday" if has_answer_history else "")
+        assert migrated.questions[0].resolution == ("resolved" if has_answer_history else "open")
+        assert migrated.questions[0].history == []
+        vague, = migrated.vague_terms
+        assert vague.term == "instant"
+        assert vague.context == "Add instant search."
+        assert vague.start_offset is None and vague.end_offset is None
+        assert vague.reason is None and vague.clarification_id is None
+
+
+def test_postgres_feature_workflow_survives_restart_and_criterion_upgrade(pg_engine, gemini_http, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from .conftest import authenticate
+    from .test_definition_of_done import attach, draft, generate, transition
+    from .test_scope_history import baseline
+    from .test_simulation import act, brief, candidate, generate as simulate
+
+    settings = Settings(_env_file=None)
+    monkeypatch.setattr("app.main.create_database_engine", lambda _: pg_engine)
+    with TestClient(create_app(settings)) as client:
+        authenticate(client)
+        headers = {"Authorization": client.headers["Authorization"]}
+        data = brief(client, gemini_http)
+        scope, version_one = baseline(client, data)
+        _, _, simulator = candidate(client, data)
+        simulation = simulate(client, gemini_http, simulator).json()
+        choice = simulation["interpretations"][0]["id"]
+        answer = "Display 6 project cards in a static grid."
+        simulation = act(client, simulator, simulation, "select", interpretation_id=choice).json()
+        simulation = act(client, simulator, simulation, "record_answer", client_answer=answer).json()
+        resolved = act(client, simulator, simulation, "resolve")
+        assert resolved.status_code == 200, resolved.text
+        link = resolved.json()["scope_review"]
+        submission = f"{scope}/submissions/{link['submission_id']}"
+        approval = client.patch(f"{submission}/changes/{link['change_id']}",
+                                json={"decision": "approved", "expected_version": 1})
+        assert approval.status_code == 200, approval.text
+        version_two = client.get(scope + "/versions/2").json()
+        assert version_two["requirements"][0]["interpretation_decisions"][0]["interpretation_id"] == choice
+
+        criteria = scope.removesuffix("/scope") + "/definition-of-done/criteria"
+        generated = generate(client, gemini_http, criteria, version_two["requirements"][0], 2, criteria=[draft(answer)])
+        assert generated.status_code == 200, generated.text
+        row, = generated.json()["criteria"]
+        assert row["supporting_evidence"]["source_id"] == link["submission_id"]
+        row = transition(client, criteria, row, "approve_definition").json()
+        row = transition(client, criteria, row, "start").json()
+        row = attach(client, criteria, row, notes="Six visible cards.").json()
+        row = transition(client, criteria, row, "submit").json()
+        row = transition(client, criteria, row, "approve").json()
+        assert row["status"] == "passed"
+        saved = {
+            simulator: client.get(simulator).json(),
+            submission: approval.json(),
+            scope + "/versions/1": version_one,
+            scope + "/versions/latest": version_two,
+            criteria: [row],
+        }
+
+    with TestClient(create_app(settings), headers=headers) as restarted:
+        for path, expected in saved.items():
+            response = restarted.get(path)
+            assert response.status_code == 200, response.text
+            assert response.json() == expected
+
+    # Simulate the earlier schema in this test's isolated schema only.
+    with pg_engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE verification_criteria DROP COLUMN supporting_evidence")
+    migrate(pg_engine, initialize=True)
+    saved[criteria] = [{**row, "supporting_evidence": None}]
+    with TestClient(create_app(settings), headers=headers) as upgraded:
+        for path, expected in saved.items():
+            response = upgraded.get(path)
+            assert response.status_code == 200, response.text
+            assert response.json() == expected

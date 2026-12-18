@@ -184,12 +184,14 @@ def sections(analysis, checklist):
         yield 'Appendix · Source evidence', evidence
 
 
-def build_brd(analysis, checklist) -> dict:
+def build_brd(analysis, checklist, *, scope_version=None) -> dict:
     """Assemble the complete 9-part Business Requirements Document structure from saved state."""
     states = {
         id(i): item_state(analysis, i, infer_exclusion=(i.category or '').lower() not in DESTINATIONS)
         for i in analysis.items
     }
+    if scope_version is not None:
+        states = {key: 'excluded' if state == 'excluded' else 'approved' for key, state in states.items()}
     items = [i for i in analysis.items if states[id(i)] != 'omitted']
     refs = {id(i): f'R{n}' for n, i in enumerate(items, 1)}
     ids = {str(i.id): refs[id(i)] for i in items if i.id is not None}
@@ -363,7 +365,9 @@ def build_brd(analysis, checklist) -> dict:
         for i in items
         if states[id(i)] in {'approved', 'stated', 'clarified', 'open'}
     )
-    if not items and not deliverables and not outstanding:
+    if scope_version is not None:
+        doc_status = f'Approved scope version {scope_version}'
+    elif not items and not deliverables and not outstanding:
         doc_status = 'Draft'
     elif outstanding:
         doc_status = 'In review — Pending decisions'

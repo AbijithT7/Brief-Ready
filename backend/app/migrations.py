@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import JSON, bindparam, inspect, text
 
+from .models import AmbiguitySimulation, Base, ScopeSubmission, ScopeVersion, VerificationCriterion
 from .services.deliverables import generate
 
 
@@ -116,9 +117,10 @@ def _backfill_legacy_checklists(connection) -> None:
         )
 
 
-def migrate(engine):
+def migrate(engine, *, initialize=False):
     additions = {
         "analyses": {
+            "owner": "VARCHAR",
             "request_key": "VARCHAR",
             "created_at": "VARCHAR NOT NULL DEFAULT ''",
             "updated_at": "VARCHAR NOT NULL DEFAULT ''",
@@ -140,12 +142,24 @@ def migrate(engine):
             "reason": "TEXT",
             "clarification_id": "VARCHAR",
         },
+        "verification_criteria": {
+            "supporting_evidence": "JSON",
+        },
     }
     with engine.begin() as connection:
         # Serialize startup migrations on PostgreSQL deployments with multiple workers.
         if engine.dialect.name == "postgresql":
             connection.execute(text("SELECT pg_advisory_xact_lock(728391)"))
+        elif engine.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        if initialize:
+            Base.metadata.create_all(connection)
         inspector = inspect(connection)
+        if not initialize and inspector.has_table("analyses"):
+            for model in (ScopeVersion, ScopeSubmission, VerificationCriterion):
+                model.__table__.create(connection, checkfirst=True)
+        if not initialize and inspector.has_table("clarification_questions"):
+            AmbiguitySimulation.__table__.create(connection, checkfirst=True)
         for table, columns in additions.items():
             if not inspector.has_table(table):
                 continue
@@ -154,6 +168,7 @@ def migrate(engine):
                 if name not in existing:
                     connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {definition}"))
 
+        connection.execute(text("CREATE INDEX IF NOT EXISTS ix_analyses_owner ON analyses (owner)"))
         connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_analyses_request_key ON analyses (request_key)"))
 
         if inspector.has_table("extracted_items"):

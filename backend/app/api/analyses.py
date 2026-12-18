@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
+from pydantic import BaseModel, Field
 
 from ..database import get_session
 from ..models import Analysis, ClarificationQuestion, ExtractedItem
@@ -48,6 +49,8 @@ SessionDep = Annotated[Session, Depends(get_session)]
 )
 def create_analysis(payload: AnalysisRequest, request: Request, session: SessionDep) -> Analysis:
     """Extract project requirements and verify their evidence before saving."""
+    if session.info.get("demo"):
+        raise HTTPException(403, "Explore the samples or create a personal account to analyse new messages.")
     try:
         validate_conversation(payload.source_text, request.app.state.settings)
     except ExtractionError as exc:
@@ -161,11 +164,20 @@ def _pdf_filename(project_name: str) -> str:
 
 
 @router.get("/analyses/{analysis_id}/export.pdf")
-def export_pdf(analysis_id: UUID, session: SessionDep):
+def export_pdf(analysis_id: UUID, session: SessionDep, scope_version: Annotated[int | None, Query(ge=1)] = None):
+    from ..models import ScopeVersion
     from ..services.pdf import render_pdf
+    from ..services.scope_history import latest
+
     analysis = get_analysis(analysis_id, session)
+    snapshot = (latest(session, analysis_id) if scope_version is None
+                else session.get(ScopeVersion, (analysis_id, scope_version)))
+    if scope_version is not None and snapshot is None:
+        raise HTTPException(404, "Scope version not found.")
     filename = _pdf_filename(analysis.project_name)
-    return Response(render_pdf(analysis), media_type="application/pdf",
+    if snapshot is not None:
+        filename = filename.removesuffix(".pdf") + f"-scope-v{snapshot.version}.pdf"
+    return Response(render_pdf(analysis, snapshot=snapshot), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"',
                              "Access-Control-Expose-Headers": "Content-Disposition",
                              "Cache-Control": "no-store"})
@@ -175,3 +187,17 @@ def export_pdf(analysis_id: UUID, session: SessionDep):
 def export_example(payload: AnalysisResponse):
     from ..services.pdf import render_pdf
     return Response(render_pdf(payload), media_type="application/pdf")
+
+
+class AssistantQuestion(BaseModel):
+    question: str = Field(min_length=1, max_length=400)
+
+
+@router.post("/analyses/{analysis_id}/assistant")
+def ask_assistant(analysis_id: UUID, payload: AssistantQuestion, request: Request, session: SessionDep):
+    from ..services.guide import answer
+    retry = request.app.state.guide_rate_limiter.retry_after(session.info["owner"])
+    if retry:
+        raise HTTPException(429, "Please wait before asking another question.", headers={"Retry-After": str(retry)})
+    analysis = get_analysis(analysis_id, session)
+    return {"answer": answer(analysis, payload.question, request.app.state.settings)}

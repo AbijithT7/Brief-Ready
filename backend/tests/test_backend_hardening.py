@@ -14,7 +14,10 @@ from app.models import Analysis
 
 def test_history_pages_are_bounded_and_deterministic(client):
     with Session(client.app.state.engine) as session:
-        session.add_all(Analysis(project_name="Same name", source_text="Brief") for _ in range(105))
+        from app.api.auth import Account
+        from sqlalchemy import select
+        owner = session.scalar(select(Account.owner))
+        session.add_all(Analysis(owner=owner, project_name="Same name", source_text="Brief") for _ in range(105))
         session.commit()
     default_page = client.get("/api/analyses").json()
     first = client.get("/api/analyses?limit=100").json()
@@ -97,11 +100,15 @@ def test_unhandled_error_logs_location_without_sensitive_values(app, caplog):
     def failure():
         raise RuntimeError("private-client-brief")
 
-    with TestClient(app, raise_server_exceptions=False) as client:
+    with TestClient(app) as client:
         with caplog.at_level(logging.ERROR, logger="app.api.errors"):
-            response = client.get("/test-failure?token=private-token")
+            response = client.get("/test-failure?token=private-token", headers={
+                "Origin": "http://localhost:4173", "Authorization": "Bearer private-token",
+            })
     assert response.status_code == 500
     assert response.json() == {"detail": "Internal server error."}
+    assert response.headers["access-control-allow-origin"] == "http://localhost:4173"
+    assert response.headers["cache-control"] == "no-store"
     assert "Unhandled RuntimeError on GET /test-failure" in caplog.text
     # Inspect only the application logger; the test HTTP client may log full URLs.
     records = [r.getMessage() for r in caplog.records if r.name == "app.api.errors"]

@@ -1,8 +1,9 @@
 """Private structured-output schema shared by Gemini and the server-side validator."""
 
-from typing import Any, Literal, Self
+import re
+from typing import Any, Literal, Self, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from ..enums import QuestionPriority
@@ -18,6 +19,37 @@ Category = Literal[
     "person", "responsibility", "constraint", "dependency", "acceptance_criterion",
     "objective", "preference", "exclusion", "design", "usability", "content",
 ]
+
+_CATEGORIES = frozenset(get_args(Category))
+_ITEM_STATUSES = frozenset({"confirmed", "unclear", "missing"})
+_MISSING_CATEGORY_HINTS = (
+    ("budget", re.compile(
+        r"\b(?:budget|cost|price|pricing|spend|spending|funding|fee|fees|amount|invoice)\b", re.I,
+    )),
+    ("deadline", re.compile(
+        r"\b(?:deadline|due|delivery date|target date|launch date|timeline|schedule|date|when)\b", re.I,
+    )),
+    ("acceptance_criterion", re.compile(
+        r"\b(?:acceptance|criteria|criterion|sign[- ]?off|qa|quality|test|metric|definition of done)\b", re.I,
+    )),
+    ("dependency", re.compile(
+        r"\b(?:access|asset|supplier|account|credential|logo|file|api|integration|prerequisite|dependency|source)\b",
+        re.I,
+    )),
+    ("content", re.compile(
+        r"\b(?:copy|content|imagery|images?|audience|message|text|photograph|photo)\b", re.I,
+    )),
+    ("requirement", re.compile(
+        r"\b(?:number|quantity|volume|count|how many|listings?|entries|records?)\b", re.I,
+    )),
+)
+
+
+def _infer_missing_category(text: str) -> str:
+    for category, pattern in _MISSING_CATEGORY_HINTS:
+        if pattern.search(text):
+            return category
+    return "requirement"
 
 
 class DraftRequirement(DraftRecord):
@@ -78,8 +110,27 @@ class DraftItem(DraftRecord):
     @model_validator(mode="before")
     @classmethod
     def discard_model_offsets(cls, data: Any) -> Any:
-        if isinstance(data, dict):
-            return {k: v for k, v in data.items() if k not in {"start_offset", "end_offset"}}
+        if not isinstance(data, dict):
+            return data
+        data = {k: v for k, v in data.items() if k not in {"start_offset", "end_offset"}}
+        category = data.get("category")
+        status = data.get("status")
+        # Some providers without schema-enforced output put a status word in
+        # category, or swap the two fields. Repair only those unambiguous field
+        # confusions; unknown enum values still fail validation below.
+        if category == "missing":
+            if status in _CATEGORIES:
+                data["category"], data["status"] = status, "missing"
+            else:
+                text = " ".join(
+                    str(data.get(key) or "")
+                    for key in ("missing_detail", "summary", "description", "evidence_quote")
+                )
+                data["category"] = _infer_missing_category(text)
+                if status not in _ITEM_STATUSES:
+                    data["status"] = "missing"
+        elif category in {"confirmed", "unclear"} and status in _CATEGORIES:
+            data["category"], data["status"] = status, category
         return data
 
     @model_validator(mode="after")
@@ -114,3 +165,43 @@ class GeminiExtraction(DraftRecord):
             if index is not None and index >= len(self.items):
                 raise ValueError("Question references an unknown item")
         return self
+
+
+class ScopeComparison(DraftRecord):
+    quote: NonBlankText
+    previous_id: NonBlankText | None = None
+    classification: Literal["new", "unchanged", "removed", "replaced", "modified", "contradiction", "uncertain"]
+    proposed_description: NonBlankText | None = None
+    affected_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("previous_id", "proposed_description", mode="before")
+    @classmethod
+    def _blank_optional_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("proposed_description")
+    @classmethod
+    def _check_proposed_description_length(cls, value: str | None) -> str | None:
+        if value is not None and len(value) > 10000:
+            raise ValueError("proposed_description exceeds maximum length of 10000")
+        return value
+
+    @field_validator("affected_ids")
+    @classmethod
+    def _check_affected_ids_count(cls, value: list[str]) -> list[str]:
+        if len(value) > 30:
+            raise ValueError("affected_ids exceeds maximum length of 30")
+        return value
+
+
+class ScopeExtraction(GeminiExtraction):
+    scope_comparisons: list[ScopeComparison] = Field(default_factory=list)
+
+    @field_validator("scope_comparisons")
+    @classmethod
+    def _check_scope_comparisons_count(cls, value: list[ScopeComparison]) -> list[ScopeComparison]:
+        if len(value) > 200:
+            raise ValueError("scope_comparisons exceeds maximum length of 200")
+        return value

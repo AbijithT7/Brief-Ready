@@ -16,16 +16,24 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./briefready.db"
     extraction_provider: Literal["gemini", "adaption"] = "gemini"
+    extraction_fallback_provider: Literal["gemini", "adaption"] | None = None
+    extraction_retries: int = Field(default=2, ge=0, le=2)
+    extraction_total_timeout_seconds: int = Field(default=120, gt=0)
     gemini_api_key: SecretStr | None = Field(default=None, repr=False)
     gemini_model: str = ""
     gemini_timeout_seconds: int = Field(default=45, gt=0)
     adaption_api_key: SecretStr | None = Field(default=None, repr=False)
-    adaption_model: str = "deepseek-v4-flash"
-    adaption_timeout_seconds: int = Field(default=45, gt=0)
+    adaption_model: str = "deepseek-v4.1-flash-1017"
+    adaption_timeout_seconds: int = Field(default=75, gt=0)
     max_conversation_length: int = Field(default=100_000, gt=0)
     max_request_bytes: int = Field(default=1_048_576, gt=0)
     analysis_rate_limit: int = Field(default=10, gt=0)
     analysis_rate_window_seconds: int = Field(default=60, gt=0)
+    guide_api_key: SecretStr | None = Field(default=None, repr=False)
+    guide_model: str = ""
+    demo_email: str = "judge@briefready.example"
+    demo_password: SecretStr | None = Field(default=None, repr=False)
+    session_seconds: int = Field(default=28800, gt=0)
     render: bool = False
     vercel: bool = False
     cors_origins: Annotated[list[str], NoDecode] = [
@@ -57,4 +65,11 @@ class Settings(BaseSettings):
     def _normalize_provider(cls, value: object) -> object:
         if isinstance(value, str):
             return value.strip().lower()
+        return value
+
+    @field_validator("extraction_fallback_provider", mode="before")
+    @classmethod
+    def _normalize_fallback_provider(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().lower() or None
         return value

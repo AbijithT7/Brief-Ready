@@ -5,9 +5,9 @@ from uuid import uuid4
 from ..enums import ItemStatus, QuestionPriority
 from ..models import Analysis, ClarificationQuestion, ExtractedItem, VagueTerm
 from ..schemas.analysis import AnalysisRequest
-from ..schemas.extraction import DraftItem, DraftVagueTerm, GeminiExtraction
+from ..schemas.extraction import DraftItem, DraftVagueTerm, GeminiExtraction, ScopeExtraction
 from .deliverables import generate as generate_deliverables, is_exclusion
-from .evidence import Evidence, EvidenceIndex, is_directive_text, is_tentative
+from .evidence import _CONDITION, _NEW_CLAUSE, Evidence, EvidenceIndex, is_directive_text, is_tentative
 from .scope import (
     QuestionCandidate, add_estimate_quantity, add_scope_gaps, missing_is_essential,
     missing_question_is_essential, requests_estimate,
@@ -44,6 +44,7 @@ _QUESTION_PREFIX = re.compile(
     r"(?:(?:our|the|your) )?"
 )
 _GAP_SUFFIX = re.compile(r"\s+(?:(?:is|are) )?(?:missing|unspecified|not (?:provided|specified))$", re.I)
+_FIELD_SEPARATOR = re.compile(r"(?<!\d):|:(?!\d)|=|\s+(?:is|are)\s+", re.I)
 _PROPOSED_SOLUTION = re.compile(
     r"^(?:(?:we|the (?:system|site|app)) (?:must|should) |"
     r"(?:implement|install|build|enable|integrate|add) (?!to\b))", re.I,
@@ -169,6 +170,31 @@ _WORD_EQUIVALENTS = {
     "offer": "add", "provide": "add", "introduce": "add",
     "arrange": "arranged",
 }
+_PRESERVATION_REQUEST = re.compile(
+    r"^\s*(?:please\s+)?(?:keep|retain|preserve|maintain|reuse|re-use)\b", re.I,
+)
+_DATA_OPERATION_REQUEST = re.compile(
+    r"^\s*(?:please\s+)?(?:import|migrate|sync|synchroni[sz]e|export|upload|load|ingest|"
+    r"backfill|convert|transfer|process)\b", re.I,
+)
+_DELIVERABLE_REQUEST = re.compile(
+    r"^\s*(?:please\s+)?(?:design|deliver|produce|prepare|build|create|migrate|move|transfer)\b",
+    re.I,
+)
+_OPTIONAL_CAPABILITY_REQUEST = re.compile(
+    r"^\s*(?:maybe|perhaps|ideally|preferably|possibly)\s+"
+    r"(?:add|include|support|enable|offer|integrate|allow|introduce)\b", re.I,
+)
+_EXPLICIT_EXCLUSION_REQUEST = re.compile(
+    r"^\s*(?:please\s+)?(?:do not|don't|never|exclude|omit|skip)\b", re.I,
+)
+_SPEAKER_PREFIX = re.compile(r"^\s*[A-Z][A-Za-z .'()\-]{0,30}:\s+")
+_DEFINITION_CUE = re.compile(r"\bby\s+(?P<term>[^.!?;\r\n]{1,40}?)\s+we\s+mean\b", re.I)
+_SCOPE_MODIFICATION = re.compile(
+    r"\b(?:change|update|adjust|reduce|increase|shorten|extend|move|raise|lower|revise|shift|push)\s+"
+    r"(?P<target>[^.!?;,]+?)\s+(?:to|from|by)\s+\S", re.I,
+)
+_SCOPE_REMOVAL = re.compile(r"\b(?:remove|drop|no longer need|no longer include)\s+([^.!?;,]+)", re.I)
 
 
 def _text_key(text: str) -> str:
@@ -188,8 +214,8 @@ def _topic_key(label: str) -> str:
 
 def _named_field(quote: str) -> str:
     """Only match an explicitly named subject, keeping phase and deliverable qualifiers."""
-    parts = re.split(r"\s*[:=]\s*|\s+(?:is|are)\s+", quote.strip(), flags=re.I)
-    if len(parts) < 2 or not parts[-1] or re.search(r"\b(?:for|per|excluding)\b", parts[-1], re.I):
+    parts = _FIELD_SEPARATOR.split(quote.strip())
+    if len(parts) < 2 or not parts[-1].strip() or re.search(r"\b(?:for|per|excluding)\b", parts[-1], re.I):
         return ""
     return _topic_key(parts[-2])
 
@@ -199,9 +225,44 @@ def _has_open_language(text: str) -> bool:
     return "?" in text or is_tentative(text) or bool(_OPEN_VALUE.search(text))
 
 
+def _normalize_category(category: str, quote: str) -> str:
+    """Apply classification rules that should not depend on provider wording."""
+    text = quote.strip()
+    if not text:
+        return category
+    excluded = bool(_EXPLICIT_EXCLUSION_REQUEST.search(text)) or bool(
+        re.search(r"\bout of scope\b", text, re.I)
+    )
+    if excluded and category not in {"deadline", "timeline", "budget"}:
+        return "exclusion"
+    if category in {"requirement", "objective", "preference", "feature", "deliverable", "content",
+                    "design", "usability"} and _PRESERVATION_REQUEST.search(text):
+        return "constraint"
+    if category == "content" and _DATA_OPERATION_REQUEST.search(text):
+        return "requirement"
+    if category in {"requirement", "feature", "content", "objective"} and _DELIVERABLE_REQUEST.search(text):
+        return "deliverable"
+    if category in {"requirement", "preference", "objective"} and _OPTIONAL_CAPABILITY_REQUEST.search(text):
+        return "feature"
+    return category
+
+
+def _soft_vagueness_only(text: str) -> bool:
+    """True when a subjective term is the only unresolved aspect of a firm request."""
+    candidates = find_subjective_phrases(text)
+    if not candidates:
+        return False
+    concepts = {_VAGUE_CONCEPT_GROUP.get(key, key) for key in candidates}
+    return not concepts.intersection({"timeline", "budget"})
+
+
+def _is_definition_statement(text: str) -> bool:
+    return bool(_DEFINITION_CUE.search(text) and _METRIC_QUANTIFIER.search(text))
+
+
 def _named_value(quote: str) -> str:
-    match = re.search(r"(?::|=|\s+(?:is|are)\s+)\s*(?P<value>\S.*?)\s*$", quote.strip(), re.I)
-    return match["value"].rstrip(" .!?") if match else ""
+    parts = _FIELD_SEPARATOR.split(quote.strip())
+    return parts[-1].strip().rstrip(" .!?") if len(parts) > 1 else ""
 
 
 def _answers_named_field(quote: str) -> bool:
@@ -276,8 +337,72 @@ def _qualifiers_compatible(left: str, right: str) -> bool:
     return lq == rq
 
 
+_ANAPHORIC_CLAUSE = re.compile(
+    r"^\s*(?:it|that|this|they|which)\b|\b(?:we|i|you)\s+can\s+discuss\b", re.I,
+)
+
+
+def constraint_clause_category(text: str) -> str | None:
+    """Identify an independent constraint/decision category for a single clause."""
+    stripped = text.strip()
+    if not stripped or _ANAPHORIC_CLAUSE.search(stripped):
+        return None
+    if is_exclusion_text(stripped) and (
+        _EXPLICIT_EXCLUSION_REQUEST.search(stripped) or re.search(r"\bout of scope\b", stripped, re.I)
+    ):
+        return "exclusion"
+    if re.search(r"\b(?:budget|spending\s+(?:cap|limit|ceiling)|price\s+cap|cost\s+cap)\b", stripped, re.I):
+        return "budget"
+    if re.search(r"\b(?:deadline|due\s+date|target\s+date|launch\s+date|delivery\s+date)\b", stripped, re.I) or (
+        re.search(r"\b(?:timeline|schedule|launch|deliver|go live)\b", stripped, re.I)
+        and _DATE_CONTEXT.search(stripped)
+    ):
+        return "deadline"
+    if re.search(r"\b(?:timeline|schedule)\b", stripped, re.I) and re.search(
+        r"\d|\b(?:weeks?|months?|days?|quarters?|q[1-4])\b", stripped, re.I,
+    ):
+        return "timeline"
+    if _PRESERVATION_REQUEST.search(stripped) or re.search(
+        r"\b(?:only\s+support|support\s+\w+\s+only)\b", stripped, re.I,
+    ):
+        return "constraint"
+    return None
+
+
+def split_independent_constraints(text: str) -> list[tuple[str, str, str]]:
+    """Split a statement into [(clause, trailing_separator, category)] when 2+ independent constraints exist."""
+    if not text or _CONDITION.search(text):
+        return []
+    boundaries = list(_NEW_CLAUSE.finditer(text))
+    if not boundaries:
+        return []
+    parts: list[tuple[str, str, str]] = []
+    cursor = 0
+    for match in boundaries:
+        clause = text[cursor:match.start()]
+        sep = text[match.start():match.end()]
+        cat = constraint_clause_category(clause)
+        if cat is None:
+            return []
+        parts.append((clause, sep, cat))
+        cursor = match.end()
+    tail = text[cursor:]
+    tail_cat = constraint_clause_category(tail)
+    if tail_cat is None:
+        return []
+    parts.append((tail, "", tail_cat))
+    if len({cat for _, _, cat in parts}) < 2:
+        return []
+    return parts
+
+
 def _item_slot(item: ExtractedItem, text: str) -> tuple[str, str] | None:
     """Identify a single-value decision slot when one is unambiguously present."""
+    parts = split_independent_constraints(text)
+    if parts and item.category in {"budget", "deadline", "timeline"}:
+        matching = [clause for clause, _, cat in parts if cat == item.category]
+        if len(matching) == 1:
+            text = matching[0]
     named = _named_field(text)
     if named:
         return ("named", named)
@@ -285,7 +410,10 @@ def _item_slot(item: ExtractedItem, text: str) -> tuple[str, str] | None:
     if len(hits) == 1:
         domain, _ = next(iter(hits.items()))
         return ("domain", domain)
-    if item.category == "budget" or re.search(r"\b(?:budget|spending cap|spending limit|price cap|cost cap)\b", text, re.I):
+    if item.category == "budget" or (
+        item.category not in {"deadline", "timeline"}
+        and re.search(r"\b(?:budget|spending cap|spending limit|price cap|cost cap)\b", text, re.I)
+    ):
         return ("slot", "budget")
     if item.category in {"deadline", "timeline"} and (
         _DATE_CONTEXT.search(text) or re.search(r"\b(?:launch|go live|ship|deliver|deadline|due|target date)\b", text, re.I)
@@ -311,9 +439,19 @@ def _slot_values_conflict(left: ExtractedItem, right: ExtractedItem) -> bool:
     for domain in set(left_hits) & set(right_hits):
         if left_hits[domain] != right_hits[domain]:
             return True
+    left_parts = split_independent_constraints(left_text)
+    if left_parts and not split_independent_constraints(right_text):
+        return any(
+            _slot_values_conflict(
+                ExtractedItem(category=cat, original_description=clause, status=left.status), right,
+            )
+            for clause, _, cat in left_parts
+        )
     slot_l = _item_slot(left, left_text)
     slot_r = _item_slot(right, right_text)
     if slot_l and slot_l == slot_r:
+        if slot_l[0] == "named":
+            return _text_key(_named_value(left_text)) != _text_key(_named_value(right_text))
         if slot_l[0] == "subject":
             left_mods = (_content_words(left_text) - _REVISION_FILLER) & _COLOR_MODIFIERS
             right_mods = (_content_words(right_text) - _REVISION_FILLER) & _COLOR_MODIFIERS
@@ -352,6 +490,55 @@ def _excluded_terms_in_text(text: str) -> list[set[str]]:
     return terms
 
 
+def compare_scope_requirement(
+    previous: ExtractedItem, proposed: ExtractedItem, statement: str,
+) -> str | None:
+    """Apply the extraction revision rules to a requirement from an approved version."""
+    old = previous.description
+    new = proposed.description
+    if _text_key(old) == _text_key(new):
+        return "unchanged"
+    binary = _extract_binary_replacement(statement)
+    if binary and not is_exclusion(previous) and _matches_old_target(binary[0], old):
+        return "replaced"
+    if is_exclusion_text(old) and not is_exclusion(proposed):
+        if any(words and words <= _content_words(new) for words in _excluded_terms_in_text(old)):
+            return "contradiction"
+    removal = _SCOPE_REMOVAL.search(statement)
+    exclusions = _excluded_terms_in_text(statement)
+    if removal:
+        exclusions.append(_distinctive_tokens(removal[1]))
+    if not is_exclusion(previous):
+        for words in exclusions:
+            if words and words <= _content_words(old):
+                if _distinctive_tokens(old) - words:
+                    return "uncertain"  # The exclusion may only affect part of the requirement.
+                if _EXCLUSION_REVISION_CUE.search(statement) or re.search(r"\bout of scope\b", statement, re.I):
+                    return "removed"
+                return "contradiction"
+    modification = _SCOPE_MODIFICATION.search(statement)
+    if modification and _matches_old_target(modification["target"], old):
+        return "modified"
+    if _slot_values_conflict(previous, proposed):
+        if _is_revision_statement(statement) and not binary:
+            return "modified"
+        if not _ADDITIVE_CUE.search(statement) and not re.search(r"\b(?:both|either)\b", statement, re.I):
+            return "contradiction"
+    return None
+
+
+def has_scope_override(statement: str) -> bool:
+    return bool(
+        _extract_binary_replacement(statement) or _is_revision_statement(statement)
+        or _EXCLUSION_REVISION_CUE.search(statement) or re.search(r"\bout of scope\b", statement, re.I)
+    )
+
+
+def requests_scope_revision(statement: str) -> bool:
+    return bool(_is_revision_statement(statement) or _SCOPE_MODIFICATION.search(statement)
+                or _SCOPE_REMOVAL.search(statement))
+
+
 def _mark_conflict(
     items: list[ExtractedItem],
     conflict_groups: dict[ExtractedItem, frozenset[Evidence]],
@@ -365,8 +552,10 @@ def _mark_conflict(
     if len(spans) < 2:
         return
     merged = spans.union(*(conflict_groups.get(it, ()) for it in items))
+    peers = [item for item, group in conflict_groups.items() if group & merged]
+    merged = merged.union(*(conflict_groups[item] for item in peers))
     quotes = [span.quote for span in sorted(merged, key=lambda s: s.start)]
-    for it in items:
+    for it in dict.fromkeys([*items, *peers]):
         it.status = ItemStatus.unclear
         conflict_groups[it] = merged
         it.revision_context = {
@@ -539,7 +728,22 @@ def _resolve_revisions_and_conflicts(
                         record_supersession(later, c, "replacement")
                 else:
                     _mark_conflict([*candidates, later], conflict_groups, "uncertain_revision")
-            elif binary is None:
+            elif binary is not None:
+                old_phrase, _ = binary
+                prefix = Evidence(source.source[:stmt.start], 0, stmt.start)
+                earlier_quotes = list(dict.fromkeys(
+                    span.quote for span in source.statements(prefix)
+                    if not source.is_directive(span) and not _has_open_language(span.quote)
+                    and not is_exclusion_text(span.quote) and _matches_old_target(old_phrase, span.quote)
+                    and re.search(r"\b(?:use|add|include|keep|implement|must|will|required)\b", span.quote, re.I)
+                ))
+                if len(earlier_quotes) == 1:
+                    revision_chains[later] = earlier_quotes
+                    later.revision_context = {"type": "replacement", "superseded_quotes": earlier_quotes}
+                elif earlier_quotes:
+                    later.status = ItemStatus.unclear
+                    later.revision_context = {"type": "uncertain_revision", "related_quotes": earlier_quotes}
+            else:
                 omitted = _omitted_superseded_quotes(later, later_slot, source)
                 if omitted and len(omitted) == 1:
                     later.revision_context = {
@@ -564,7 +768,8 @@ def _resolve_revisions_and_conflicts(
         if _ADDITIVE_CUE.search(stmt_quote) or re.search(r"\b(?:both|either)\b", stmt_quote, re.I):
             continue
         for earlier in active_earlier:
-            if earlier.status != ItemStatus.confirmed or is_exclusion(earlier):
+            prior_contradiction = (earlier.revision_context or {}).get("type") == "contradiction"
+            if (earlier.status != ItemStatus.confirmed and not prior_contradiction) or is_exclusion(earlier):
                 continue
             earlier_stmt = source.statement_context(
                 Evidence(earlier.evidence_quote, earlier.start_offset, earlier.end_offset)
@@ -619,6 +824,7 @@ def _verified_item(
     if evidence and source.is_directive(evidence):
         return None
     status = ItemStatus(draft.status)
+    category = draft.category
     label = draft.category.replace("_", " ").capitalize()
     description = draft.missing_detail or draft.summary or draft.description or label
     if evidence:
@@ -628,6 +834,10 @@ def _verified_item(
             status = ItemStatus.confirmed
         if conflicting or _has_open_language(evidence.quote):
             status = ItemStatus.unclear
+        elif status == ItemStatus.unclear and draft.questions and _soft_vagueness_only(evidence.quote):
+            # A firm request with a subjective adjective is confirmed work; the
+            # adjective itself is tracked as a vague term.
+            status = ItemStatus.confirmed
     if status == ItemStatus.missing:
         evidence = None
         if _PROPOSED_SOLUTION.match(description.strip()):
@@ -652,15 +862,82 @@ def _verified_item(
         # Construct the client fact from the original span. A verified quote alone
         # does not verify a model paraphrase, particularly its polarity or numbers.
         description = evidence.quote
+        category = _normalize_category(category, evidence.quote)
+        field = _named_field(evidence.quote)
+        if category in {"requirement", "constraint", "timeline"} and (
+            re.search(r"\b(?:cutoff|deadline|due date|launch date|delivery date)$", field)
+            and (_DATE_CONTEXT.search(evidence.quote) or re.search(r"\b\d{1,2}:\d{2}\b", _named_value(evidence.quote)))
+        ):
+            category = "deadline"
     return ExtractedItem(
         id=uuid4(),
-        category=draft.category,
+        category=category,
         original_description=description,
         status=status,
         evidence_quote=evidence.quote if evidence else None,
         start_offset=evidence.start if evidence else None,
         end_offset=evidence.end if evidence else None,
     )
+
+
+def _definition_split_items(
+    draft: DraftItem, evidence: Evidence, source: EvidenceIndex,
+) -> list[ExtractedItem] | None:
+    """Separate a request sentence from a measurable definition sentence in the same quote."""
+    statements = source.statements(evidence)
+    definition_indices = {index for index, span in enumerate(statements) if _is_definition_statement(span.quote)}
+    if len(statements) < 2 or not definition_indices:
+        return None
+    split: list[ExtractedItem] = []
+    for index, span in enumerate(statements):
+        if index in definition_indices:
+            category = "acceptance_criterion"
+            status = "unclear" if _has_open_language(span.quote) else "confirmed"
+        else:
+            category = _normalize_category(draft.category, span.quote)
+            if category in {"feature", "acceptance_criterion"}:
+                category = "requirement"
+            if _EXPLICIT_EXCLUSION_REQUEST.search(span.quote) or re.search(r"\bout of scope\b", span.quote, re.I):
+                category = "exclusion"
+            elif _PRESERVATION_REQUEST.search(span.quote):
+                category = "constraint"
+            elif _DELIVERABLE_REQUEST.search(span.quote):
+                category = "deliverable"
+            elif _OPTIONAL_CAPABILITY_REQUEST.search(span.quote):
+                category = "feature"
+            status = "unclear" if _has_open_language(span.quote) else draft.status
+            if status == "missing":
+                status = "confirmed"
+        verified = _verified_item(
+            draft.model_copy(update={"category": category, "status": status}), span, False, source,
+        )
+        if verified is not None:
+            split.append(verified)
+    return split or None
+
+
+def _constraint_split_items(
+    draft: DraftItem, evidence: Evidence, source: EvidenceIndex,
+) -> list[ExtractedItem] | None:
+    """Split independent constraint clauses (e.g. budget and deadline) into separate verified items."""
+    parts = split_independent_constraints(evidence.quote)
+    if not parts:
+        return None
+    clauses = source.clauses(evidence)
+    if len(clauses) != len(parts):
+        return None
+    split: list[ExtractedItem] = []
+    for clause_span, (_, _, clause_cat) in zip(clauses, parts, strict=True):
+        status = "unclear" if _has_open_language(clause_span.quote) else (
+            "confirmed" if draft.status == "missing" else draft.status
+        )
+        verified = _verified_item(
+            draft.model_copy(update={"category": clause_cat, "status": status}),
+            clause_span, False, source,
+        )
+        if verified is not None:
+            split.append(verified)
+    return split or None
 
 
 def _verified_items(
@@ -670,6 +947,14 @@ def _verified_items(
     if item is None or evidence is None or conflicting or item.status == ItemStatus.missing:
         return [] if item is None else [item]
 
+    definition_items = _definition_split_items(draft, evidence, source)
+    if definition_items is not None:
+        return definition_items
+
+    constraint_items = _constraint_split_items(draft, evidence, source)
+    if constraint_items is not None:
+        return constraint_items
+
     statements = source.statements(evidence)
     if draft.category in {"requirement", "feature", "deliverable", "design", "content", "preference"}:
         statements = [
@@ -677,7 +962,14 @@ def _verified_items(
         ]
     flags = [_has_open_language(span.quote) for span in statements]
     coordinated = len(statements) > len(source.statements(evidence))
-    if len(statements) < 2 or (not coordinated and (not any(flags) or all(flags))):
+    independent_requests = draft.category in {"requirement", "feature", "deliverable"} and all(
+        _FEATURE_LIST.match(span.quote) for span in statements
+    )
+    named_fields = {_named_field(span.quote) for span in statements}
+    repeated_field = len(named_fields) == 1 and "" not in named_fields
+    if len(statements) < 2 or (
+        not coordinated and not independent_requests and not repeated_field and (not any(flags) or all(flags))
+    ):
         return [item]
 
     split = []
@@ -793,6 +1085,7 @@ _NEGATED_VAGUE = re.compile(
 _VAGUE_CONCEPT_GROUP = {
     "modern": "visual_style",
     "premium": "visual_style",
+    "elegant": "visual_style",
     "minimalist": "visual_style",
     "luxury": "visual_style",
     "luxurious": "visual_style",
@@ -874,6 +1167,15 @@ def _is_proper_noun_phrase(source_text: str, span: Evidence) -> bool:
     return bool(re.match(r"^\s+[A-Z][a-z]+", after) or re.search(r"[A-Z][a-z]+\s+$", before))
 
 
+def _has_metric_definition(span: Evidence, source: EvidenceIndex) -> bool:
+    pattern = re.compile(r"\bby\s+" + re.escape(span.quote) + r"\s+we\s+mean\b", re.I)
+    for match in pattern.finditer(source.source):
+        definition = source.statement_context(Evidence(match.group(), *match.span()))
+        if not source.is_directive(definition) and _METRIC_QUANTIFIER.search(definition.quote):
+            return True
+    return False
+
+
 def _verified_vague_terms(drafts: list[DraftVagueTerm], source: EvidenceIndex) -> list[VagueTerm]:
     candidates = find_subjective_phrases(source.source)
     terms: dict[int, VagueTerm] = {}
@@ -886,6 +1188,21 @@ def _verified_vague_terms(drafts: list[DraftVagueTerm], source: EvidenceIndex) -
         if context is None or source.is_directive(context):
             continue
         matches = candidates.get(key)
+        if not matches:
+            # Align an over-captured provider phrase ("modern look") to the
+            # known subjective phrase it contains ("modern").
+            contained = [
+                (candidate_key, spans) for candidate_key, spans in candidates.items()
+                if spans and re.search(
+                    r"(?<!\w)" + re.escape(candidate_key) + r"(?!\w)", key, re.I,
+                )
+            ]
+            if contained:
+                key, candidate_spans = max(contained, key=lambda pair: len(pair[0]))
+                matches = [
+                    span for span in candidate_spans
+                    if context.start <= span.start and span.end <= context.end
+                ]
         if not matches:
             if not draft.reason or key in {"portal", "dashboard", "integrations", "systems"}:
                 continue
@@ -907,7 +1224,8 @@ def _verified_vague_terms(drafts: list[DraftVagueTerm], source: EvidenceIndex) -
             if term.start < context.start:
                 continue
             if term.end <= context.end and term.start not in terms:
-                if _NEGATED_VAGUE.search(source.source[sentence.start:term.start]):
+                if (_NEGATED_VAGUE.search(source.source[sentence.start:term.start])
+                        or _has_metric_definition(term, source)):
                     continue
                 concept = _VAGUE_CONCEPT_GROUP.get(key, key)
                 terms[term.start] = VagueTerm(
@@ -944,12 +1262,7 @@ def _verified_vague_terms(drafts: list[DraftVagueTerm], source: EvidenceIndex) -
         if _METRIC_QUANTIFIER.search(re.split(r"\band\b|\bbut\b", source.source[span.end:sentence.end], maxsplit=1)[0]):
             continue
         # Check definition statements anywhere in the brief ("By <term> we mean ... <metric>").
-        definition = re.search(
-            rf"\bby\s+{re.escape(span.quote)}\s+we\s+mean\b[^.!?\n]*",
-            source.source,
-            re.I,
-        )
-        if definition and _METRIC_QUANTIFIER.search(definition.group(0)):
+        if _has_metric_definition(span, source):
             continue
         # Avoid breaking sentences that the provider explicitly handled with a single combined term.
         if sent_key in covered_sentences and concept == "visual_style":
@@ -1148,6 +1461,101 @@ def _conflicts(
     return conflicts
 
 
+def _recover_named_alternatives(
+    items: list[ExtractedItem | None], source: EvidenceIndex,
+) -> list[ExtractedItem]:
+    """Recover explicitly labelled alternatives omitted from a single-valued decision."""
+    existing = [item for item in items if item is not None and item.evidence_quote]
+    fields = {
+        _named_field(item.evidence_quote): item
+        for item in existing if item.category in {"deadline", "timeline", "budget"}
+        and not _is_revision_statement(item.evidence_quote)
+    }
+    fields.pop("", None)
+    if not fields:
+        return []
+    seen = {(field, _text_key(_named_value(item.evidence_quote)))
+            for item in existing if (field := _named_field(item.evidence_quote)) in fields}
+    recovered = []
+    for span in source.statements(Evidence(source.source, 0, len(source.source))):
+        field = _named_field(span.quote)
+        if field not in fields or source.is_directive(span) or not _answers_named_field(span.quote):
+            continue
+        key = (field, _text_key(_named_value(span.quote)))
+        if key in seen or _is_revision_statement(span.quote):
+            continue
+        seen.add(key)
+        recovered.append(ExtractedItem(
+            id=uuid4(), category=fields[field].category, original_description=span.quote,
+            status=ItemStatus.confirmed, evidence_quote=span.quote, start_offset=span.start, end_offset=span.end,
+        ))
+    return recovered
+
+
+def _recover_structured_requests(
+    items: list[ExtractedItem | None], source: EvidenceIndex,
+) -> list[ExtractedItem]:
+    """Recover omitted deliverable sentences and request/definition pairs."""
+    existing = [
+        item for item in items
+        if item is not None and item.start_offset is not None and item.end_offset is not None
+        and item.status in {ItemStatus.confirmed, ItemStatus.unclear}
+    ]
+
+    def covered(span: Evidence) -> bool:
+        return any(
+            item.start_offset is not None and item.end_offset is not None
+            and item.start_offset < span.end and span.start < item.end_offset
+            for item in existing
+        )
+
+    statements = source.statements(Evidence(source.source, 0, len(source.source)))
+    recovered: list[ExtractedItem] = []
+
+    def add(span: Evidence, category: str) -> None:
+        if covered(span):
+            return
+        quote = span.quote
+        item = ExtractedItem(
+            id=uuid4(), category=category, original_description=quote,
+            status=ItemStatus.confirmed, evidence_quote=quote,
+            start_offset=span.start, end_offset=span.end,
+        )
+        recovered.append(item)
+        existing.append(item)
+
+    for index, span in enumerate(statements):
+        if source.is_directive(span):
+            continue
+        quote = span.quote
+        if not quote or "?" in quote or _has_open_language(quote) or _is_revision_statement(quote):
+            continue
+        if _is_definition_statement(quote):
+            add(span, "acceptance_criterion")
+            match = _DEFINITION_CUE.search(quote)
+            term = (match.group("term") if match else "").strip()
+            if term and index > 0:
+                previous = statements[index - 1]
+                if (
+                    term.casefold() in previous.quote.casefold()
+                    and not source.is_directive(previous)
+                    and "?" not in previous.quote
+                    and not _has_open_language(previous.quote)
+                    and not _is_revision_statement(previous.quote)
+                ):
+                    add(previous, "requirement")
+            continue
+        detection = _SPEAKER_PREFIX.sub("", quote).strip()
+        if not _DELIVERABLE_REQUEST.match(detection):
+            continue
+        if re.search(r"\b(?:quote|quotation|estimate|proposal|let me know|thank|thanks|hi|hello)\b", detection, re.I):
+            continue
+        if len(re.findall(r"[A-Za-z0-9]+", detection)) < 3:
+            continue
+        add(span, "deliverable")
+    return recovered
+
+
 def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysis:
     source = EvidenceIndex(request.source_text)
     anchors = [source.find_claim(item.evidence_quote) for item in draft.items]
@@ -1178,8 +1586,26 @@ def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysi
             record_items.append(item)
         item_groups.append(record_items)
 
+    # Keep specific classifications and redirect links from duplicate generic rows.
+    specific_by_span: dict[tuple[int, int], list[ExtractedItem]] = {}
+    for (category, span), item in saved_spans.items():
+        if category != "requirement":
+            specific_by_span.setdefault((span.start, span.end), []).append(item)
+    replacements = {}
+    for (category, span), item in saved_spans.items():
+        matches = specific_by_span.get((span.start, span.end), [])
+        if category == "requirement" and len(matches) == 1:
+            specific = matches[0]
+            if item.status == ItemStatus.unclear:
+                specific.status = ItemStatus.unclear
+            replacements[item] = specific
+    item_groups = [[replacements.get(item, item) for item in group] for group in item_groups]
+    pending_model_conflicts = [(replacements.get(item, item), group) for item, group in pending_model_conflicts]
+
     sizes = [len(group) for group in item_groups]
     items: list[ExtractedItem | None] = [item for group in item_groups for item in group]
+    items.extend(_recover_named_alternatives(items, source))
+    items.extend(_recover_structured_requests(items, source))
     superseded_items = _resolve_revisions_and_conflicts(items, source, conflict_groups)
     superseded_spans = [
         (it.start_offset, it.end_offset)
@@ -1198,6 +1624,14 @@ def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysi
             continue
         item.status = ItemStatus.unclear
         conflict_groups[item] = group
+        if isinstance(draft, ScopeExtraction) and not item.revision_context:
+            item.revision_context = {
+                "type": "contradiction",
+                "related_quotes": [
+                    span.quote for span in sorted(group, key=lambda span: span.start)
+                    if span.quote != item.evidence_quote
+                ],
+            }
     if superseded_items:
         items = [None if item in superseded_items else item for item in items]
     _reconcile_gaps(items)

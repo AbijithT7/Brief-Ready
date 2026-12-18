@@ -118,7 +118,7 @@ After installing dependencies and configuring `backend/.env` and `frontend/.env.
 | `GEMINI_MODEL` | `""` (`gemini-3.5-flash-lite` in `.env.example`) | Gemini model ID with available quota |
 | `GEMINI_TIMEOUT_SECONDS` | `45` | Gemini request timeout in seconds |
 | `ADAPTION_API_KEY` | *(unset)* | Adaption Labs API key (required when provider is `adaption`) |
-| `ADAPTION_MODEL` | `deepseek-v4-flash` | Adaption hosted model ID (see [`docs/providers.md`](docs/providers.md)) |
+| `ADAPTION_MODEL` | `deepseek-v4.1-flash-1017` | Adaption hosted model ID (see [`docs/providers.md`](docs/providers.md)) |
 | `ADAPTION_TIMEOUT_SECONDS` | `45` | Adaption request timeout in seconds |
 | `CORS_ORIGINS` | Localhost ports `5173`, `5187`, `3000` | JSON array or comma-separated list of allowed frontend origins |
 | `MAX_CONVERSATION_LENGTH` | `100000` | Maximum `source_text` length in characters |
@@ -165,7 +165,8 @@ From `backend/`:
 .\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
 ```
 
-- Verified: **288 passed, 2 skipped** using temporary SQLite databases and mocked provider HTTP transports (`2` PostgreSQL migration tests in `tests/test_postgres_migrations.py` run when `DATABASE_URL` or `POSTGRES_STAGING_DATABASE_URL` points to PostgreSQL).
+- Verified: **331 passed, 3 skipped** using temporary SQLite databases and mocked provider HTTP transports (PostgreSQL migration tests in `tests/test_postgres_migrations.py` run when `DATABASE_URL` or `POSTGRES_STAGING_DATABASE_URL` points to PostgreSQL).
+- Stage 3 evaluation dataset: `backend/tests/eval_briefs.json` contains 58 synthetic client briefs with 264 expected facts across extraction, classification, evidence, vague-language, revision, conflict, missing-gap, and prompt-injection checks.
 - Optional live provider evaluation (requires live keys in `backend/.env` and incurs API usage):
 
 ```powershell
@@ -184,7 +185,7 @@ npm run test:e2e
 
 - `npm run lint` (`oxlint`): 0 errors (5 pre-existing non-blocking warnings in `MosaicPromptTemplate.tsx`).
 - `npm run build` (`vite build`): builds production bundle into `frontend/dist/`.
-- `npm run test:e2e` (`playwright test`): **15 passed** across desktop, mobile, and API-mode projects (including PDF export and real SQLite database persistence via `backend/tests/browser_server.py`). Requires Playwright Chromium (`npx playwright install chromium`) or `PLAYWRIGHT_CHANNEL=chrome`.
+- `npm run test:e2e` (`playwright test`): **24 passed** across desktop, mobile, and API-mode projects covering the public site, authentication journeys, account navigation, responsive layouts, Scope Time Machine access, PDF export and real SQLite database persistence via `backend/tests/browser_server.py`. Requires Playwright Chromium (`npx playwright install chromium`) or `PLAYWRIGHT_CHANNEL=chrome`.
 
 ## Deployment instructions
 
@@ -232,3 +233,11 @@ npm run test:e2e
 - **Synchronous extraction requests:** AI extraction runs inline inside `POST /api/analyse` HTTP requests (bounded by `GEMINI_TIMEOUT_SECONDS` / `ADAPTION_TIMEOUT_SECONDS`) rather than a durable background job queue.
 - **Demo mode (`VITE_DATA_MODE=mock`) limitations:** Browser demo mode stores briefs and review state in `localStorage` and leaves custom user messages as unanalysed drafts; full AI extraction requires the backend API.
 - **Verification scope:** All automated backend tests run offline with SQLite and mocked Gemini/Adaption HTTP transports; live provider API availability/quotas, live PostgreSQL connectivity, and multi-worker concurrency were not verified in this environment.
+
+## Accounts and the judges' demo
+
+Start the local app with `start.cmd`. Select **Sign in / Demo** or open `/login`. Personal users register once with their email and a password of at least 12 characters. Judges select **Fill Demo Credentials**, then **Sign in** to open their own editable brief. Each demo sign-in creates a fresh workspace. Logout removes its sample projects. Expired workspaces are collected on the next successful sign-in.
+
+Configure `DEMO_EMAIL` and a dedicated `DEMO_PASSWORD` on the backend. The login page displays these public demo credentials, which grant access to an isolated judge session. Use a password reserved for this demo. Set `SESSION_SECONDS` to adjust the eight-hour session lifetime. Configure `GUIDE_API_KEY` and `GUIDE_MODEL` to enable model-generated answers in the mascot. Without them it answers by retrieving matching facts from the open project.
+
+Startup adds ownership and account storage. Existing projects with no recorded owner remain in the database and are hidden from all accounts. An operator must verify ownership before assigning these records. Use a separate staging database for migration verification. PostgreSQL tests require an explicitly supplied `POSTGRES_STAGING_DATABASE_URL`. The in-process sign-in throttle applies per application worker.

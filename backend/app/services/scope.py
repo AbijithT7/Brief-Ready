@@ -42,6 +42,13 @@ _SCHEDULE_CONTEXT = re.compile(
     r"\b(?:date|deadline|timeline|schedule|milestone|launch|release|ship|deliver|due|week|month|"
     r"day|soon|asap|by|before|after|go[- ]live)\b", re.I,
 )
+_CURRENCY_AMOUNT = re.compile(r"(?:[$£€₹¥]\s*\d|\b(?:USD|GBP|EUR|INR|CAD|AUD)\b)", re.I)
+_ESTIMATE_BUDGET = re.compile(r"\b(?:budget|funding|spending (?:cap|limit)|cost ceiling)\b", re.I)
+_ESTIMATE_DATE = re.compile(
+    r"\b(?:deadline|due|target date|timeline|launch|schedule|asap)\b|"
+    r"\b(?:by|before|on|in)\s+(?:\d|next\b|this\b|(?:mon|tues|wednes|thurs|fri|satur|sun)day\b)",
+    re.I,
+)
 _ACCEPTANCE_CONTEXT = re.compile(
     r"\b(?:accept(?:ance)?|sign[- ]?off|approval|qa|quality|test(?:ing|ed)?|criteria|metric|"
     r"pass(?:es|ed)?|check(?:ed|list)?|review)\b", re.I,
@@ -103,7 +110,11 @@ def missing_is_essential(item: ExtractedItem, source_text: str) -> bool:
         return bool(_ACCEPTANCE_CONTEXT.search(source_text))
     if requests_estimate(source_text) and _QUANTITY_CONTEXT.search(item.description):
         return True
-    return _shares_subject(item.description, source_text)
+    if item.category == "dependency":
+        return _shares_subject(item.description, source_text)
+    # Do not keep speculative provider-invented gaps outside the estimate,
+    # schedule, acceptance or explicit dependency paths.
+    return False
 
 
 def missing_question_is_essential(item: ExtractedItem, source_text: str) -> bool:
@@ -118,7 +129,9 @@ def missing_question_is_essential(item: ExtractedItem, source_text: str) -> bool
         return bool(_ACCEPTANCE_CONTEXT.search(source_text))
     if requests_estimate(source_text) and _QUANTITY_CONTEXT.search(item.description):
         return True
-    return _shares_subject(item.description, source_text)
+    if item.category == "dependency":
+        return _shares_subject(item.description, source_text)
+    return False
 
 
 def _covered(items: list[ExtractedItem], candidates: list[QuestionCandidate], pattern: re.Pattern[str]) -> bool:
@@ -147,6 +160,37 @@ def add_scope_gaps(
     source: EvidenceIndex, items: list[ExtractedItem], candidates: list[QuestionCandidate],
 ) -> None:
     """Recover only gaps that the confirmed scope makes unavoidable."""
+    estimate_contexts = [
+        source.statement_context(Evidence(item.evidence_quote, item.start_offset, item.end_offset))
+        for item in items
+        if item.status == ItemStatus.confirmed and item.evidence_quote
+        and item.category in {"deliverable", "feature", "requirement"}
+    ]
+    if any(
+        not source.is_directive(Evidence(match.group(), *match.span()))
+        for context in estimate_contexts for match in _ESTIMATE.finditer(source.source, context.start, context.end)
+    ):
+        estimate_inputs = (
+            ({"budget"}, "budget", "Budget range for the estimate",
+             "What budget range should the estimate target?", "blocker", (_ESTIMATE_BUDGET, _CURRENCY_AMOUNT)),
+            ({"deadline", "timeline"}, "deadline", "Target delivery date",
+             "What delivery date should the estimate assume?", "schedule", (_ESTIMATE_DATE,)),
+        )
+        for categories, category, decision, question, impact, patterns in estimate_inputs:
+            if any(item.category in categories for item in items):
+                continue
+            if any(
+                not source.is_directive(Evidence(match.group(), *match.span()))
+                for pattern in patterns for match in pattern.finditer(source.source)
+            ):
+                continue
+            if any(pattern.search(draft.decision) or pattern.search(draft.question)
+                   for draft, _ in candidates for pattern in patterns):
+                continue
+            gap = ExtractedItem(category=category, original_description=decision, status=ItemStatus.missing)
+            items.append(gap)
+            candidates.append((DraftQuestion(question=question, decision=decision, impact=impact), gap))
+
     contact = _CONTACT_FORM.search(source.source)
     if (contact and _confirmed_match(source, items, contact)
             and not _CONTACT_DESTINATION.search(source.source)

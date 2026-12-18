@@ -71,7 +71,8 @@ def test_list_includes_existing_analyses_with_empty_collections(client: TestClie
     assert empty.status_code == 200 and empty.json() == []
 
     with Session(client.app.state.engine) as session:
-        existing = Analysis(project_name="Archive", source_text="Prior communication")
+        from app.api.auth import Account
+        existing = Analysis(owner=session.scalar(select(Account.owner)), project_name="Archive", source_text="Prior communication")
         session.add(existing)
         session.commit()
         existing_id = str(existing.analysis_id)
@@ -217,6 +218,8 @@ def test_invalid_and_unknown_resource_ids(
 
 def test_child_insert_failure_rolls_back_analysis(app: FastAPI):
     with TestClient(app, raise_server_exceptions=False) as client:
+        from .conftest import authenticate
+        authenticate(client)
         # Fail a child insert after the parent and its linked item have been written.
         with app.state.engine.begin() as connection:
             connection.exec_driver_sql(

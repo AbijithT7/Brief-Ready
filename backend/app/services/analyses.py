@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from contextlib import nullcontext
 from uuid import UUID
 from datetime import datetime, timezone
 import re
@@ -26,13 +27,15 @@ _analysis_query = select(Analysis).options(
 
 
 def create_analysis(session: Session, request: AnalysisRequest, settings: Settings) -> Analysis:
+    owner = session.info.get("owner")
+    scoped = _analysis_query.where(Analysis.owner == owner)
     request_key = hashlib.sha256(
-        (request.project_name.strip() + "\0" + request.source_text.strip()).encode()
+        ((owner or "") + "\0" + request.project_name.strip() + "\0" + request.source_text.strip()).encode()
     ).hexdigest()
     existing = session.scalar(
-        _analysis_query.where(Analysis.request_key == request_key)
+        scoped.where(Analysis.request_key == request_key)
     ) or session.scalar(
-        _analysis_query.where(
+        scoped.where(
             Analysis.project_name == request.project_name.strip(),
             Analysis.source_text == request.source_text,
         )
@@ -40,8 +43,10 @@ def create_analysis(session: Session, request: AnalysisRequest, settings: Settin
     if existing:
         return get_analysis(session, existing.analysis_id)
     session.rollback()
-    draft = extract_requirements(request.source_text, settings)
+    context = {"project_type": request.project_type} if request.project_type else {}
+    draft = extract_requirements(request.source_text, settings, **context)
     analysis = build_analysis(request, draft)
+    analysis.owner = owner
     analysis.request_key = request_key
     # The parent and all extracted records commit together.
     try:
@@ -49,7 +54,7 @@ def create_analysis(session: Session, request: AnalysisRequest, settings: Settin
             session.add(analysis)
     except IntegrityError:
         session.rollback()
-        existing = session.scalar(_analysis_query.where(Analysis.request_key == analysis.request_key))
+        existing = session.scalar(scoped.where(Analysis.request_key == analysis.request_key))
         if existing is None:
             raise
         return existing
@@ -58,7 +63,7 @@ def create_analysis(session: Session, request: AnalysisRequest, settings: Settin
 
 def list_analyses(session: Session, *, limit: int = 50, offset: int = 0) -> Sequence[Analysis]:
     query = (
-        _analysis_query.order_by(Analysis.project_name, Analysis.analysis_id)
+        _analysis_query.where(Analysis.owner == session.info.get("owner")).order_by(Analysis.project_name, Analysis.analysis_id)
         .limit(limit).offset(offset)
     )
     return session.scalars(query).all()
@@ -82,6 +87,10 @@ def update_item(session: Session, item_id: UUID, patch: ItemUpdate) -> Extracted
         .returning(ExtractedItem)
     )
     with session.begin():
+        if not lock_project(
+            session, select(ExtractedItem.analysis_id).where(ExtractedItem.id == item_id).scalar_subquery(),
+        ):
+            return None
         item = session.scalar(statement)
         if item:
             analysis = session.scalar(
@@ -96,10 +105,26 @@ def update_item(session: Session, item_id: UUID, patch: ItemUpdate) -> Extracted
         return item
 
 
+def lock_project(session: Session, analysis_id) -> bool:
+    # Start with a write to serialize PostgreSQL reviews and SQLite writers.
+    return bool(session.execute(
+        update(Analysis).where(
+            Analysis.analysis_id == analysis_id, Analysis.owner == session.info.get("owner"),
+        ).values(updated_at=Analysis.updated_at)
+    ).rowcount)
+
+
 def update_question(
-    session: Session, question_id: UUID, patch: QuestionUpdate,
+    session: Session, question_id: UUID, patch: QuestionUpdate, *, project_locked: bool = False,
+    preserve_answer: bool = False,
 ) -> ClarificationQuestion | None:
-    with session.begin():
+    with nullcontext() if project_locked else session.begin():
+        if not project_locked and not lock_project(
+            session, select(ClarificationQuestion.analysis_id).where(
+                ClarificationQuestion.id == question_id
+            ).scalar_subquery(),
+        ):
+            return None
         question = session.scalar(
             select(ClarificationQuestion)
             .options(
@@ -121,7 +146,7 @@ def update_question(
         prev_answer = question.answer or ""
         prev_resolution = question.resolution or "open"
         if patch.answer is not None:
-            question.answer = patch.answer.strip()
+            question.answer = patch.answer if preserve_answer else patch.answer.strip()
         if patch.resolution is not None:
             question.resolution = patch.resolution
         if question.resolution == "resolved":
@@ -129,7 +154,7 @@ def update_question(
                 raise ValueError("An answer is required to resolve a question")
             from .vagueness import find_subjective_phrases
 
-            answer_text = question.answer
+            answer_text = question.answer.strip()
             ambiguous_words = re.search(
                 r"\b(?:maybe|perhaps|unsure|tbd|tba|tbc|not sure|don['’]?t know|undecided|"
                 r"pending|probably|possibly|approximately|roughly|around|soon|later|"

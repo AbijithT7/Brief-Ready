@@ -24,7 +24,8 @@ def saved_analysis(client: TestClient) -> UUID:
         end_offset=len(request.source_text),
     )
     analysis = Analysis(
-        **request.model_dump(),
+        project_name=request.project_name,
+        source_text=request.source_text,
         items=[item],
         vague_terms=[
             VagueTerm(term="modern", context=request.source_text, question="Which style?")
@@ -47,10 +48,16 @@ def test_startup_creates_tables_and_keeps_data_on_restart(app: FastAPI):
     with TestClient(app):
         engine = app.state.engine
         assert set(inspect(engine).get_table_names()) == {
+            "accounts",
+            "login_sessions",
             "analyses",
             "extracted_items",
             "vague_terms",
             "clarification_questions",
+            "scope_versions",
+            "scope_submissions",
+            "ambiguity_simulations",
+            "verification_criteria",
         }
         with Session(engine) as session:
             analysis = Analysis(project_name="Website", source_text="Build a page")

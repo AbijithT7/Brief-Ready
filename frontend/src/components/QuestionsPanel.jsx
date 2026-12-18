@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { ArrowUpRight, Check, Copy, MessagesSquare, SkipForward } from 'lucide-react'
 import { priorities } from '../utils/review'
+import { useResource } from '../hooks/useResource'
+import { getSimulationCandidates } from '../services/api'
+import MisunderstandingSimulator from './MisunderstandingSimulator'
 import PixelHeading from './PixelHeading'
-import { EmptyState } from './States'
+import { EmptyState, ErrorMessage } from './States'
 
 function formatTimestamp(iso) {
   if (!iso) return ''
@@ -12,7 +15,7 @@ function formatTimestamp(iso) {
     : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-function Question({ q, busy, save, openItem, linked }) {
+function Question({ q, busy, save, openItem, linked, compare }) {
   const [answer, setAnswer] = useState(q.answer || '')
   const [prevAnswer, setPrevAnswer] = useState(q.answer || '')
   const [notice, setNotice] = useState('')
@@ -92,6 +95,9 @@ function Question({ q, busy, save, openItem, linked }) {
         <button type="button" className="button secondary small" onClick={copyQuestion}>
           <Copy size={14} />Copy Question
         </button>
+        {compare && <button type="button" className="button secondary small" onClick={compare} disabled={busy}>
+          Compare interpretations
+        </button>}
       </div>
       {notice && <p className="small-text question-notice" role="status">{notice}</p>}
       {!!q.history?.length && (
@@ -110,7 +116,17 @@ function Question({ q, busy, save, openItem, linked }) {
   )
 }
 
-export default function QuestionsPanel({ questions, items, busy, save, openItem }) {
+export default function QuestionsPanel({
+  questions, items, vagueTerms, analysisId, busy, save, openItem, onQuestionUpdate, onScopeReview,
+}) {
+  const [comparison, setComparison] = useState(null)
+  const hasAmbiguity = Boolean(vagueTerms?.length || items.some(item => item.status === 'unclear'))
+  const loadCandidates = useCallback(
+    signal => analysisId && hasAmbiguity ? getSimulationCandidates(analysisId, signal) : [],
+    [analysisId, hasAmbiguity],
+  )
+  const { data, error, retry } = useResource(loadCandidates)
+  const candidates = new Map((data || []).map(candidate => [candidate.question.id, candidate]))
   const sorted = [...questions].sort((a, b) => a.priority.localeCompare(b.priority))
   return (
     <section className="panel" aria-labelledby="questions-title">
@@ -122,6 +138,7 @@ export default function QuestionsPanel({ questions, items, busy, save, openItem 
         <span className="count">{questions.length}</span>
       </div>
       <div className="groups">
+        {error && <ErrorMessage message="Could not load interpretation comparisons." retry={retry} />}
         {sorted.length ? (
           sorted.map(q => (
             <Question
@@ -131,6 +148,7 @@ export default function QuestionsPanel({ questions, items, busy, save, openItem 
               save={save}
               openItem={openItem}
               linked={items.some(i => i.id === q.related_item_id)}
+              compare={candidates.has(q.id) ? () => setComparison(candidates.get(q.id)) : null}
             />
           ))
         ) : (
@@ -139,6 +157,10 @@ export default function QuestionsPanel({ questions, items, busy, save, openItem 
           </EmptyState>
         )}
       </div>
+      {comparison && <MisunderstandingSimulator analysisId={analysisId} candidate={comparison} items={items}
+        onClose={() => { setComparison(null); retry() }}
+        onQuestionUpdate={onQuestionUpdate}
+        onScopeReview={submissionId => { setComparison(null); retry(); onScopeReview(submissionId) }} />}
     </section>
   )
 }

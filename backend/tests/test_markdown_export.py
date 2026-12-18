@@ -8,6 +8,7 @@ from .gemini_fakes import submit
 
 def save_analysis(client: TestClient, analysis: Analysis):
     with Session(client.app.state.engine) as session:
+        analysis.owner = client.test_owner
         session.add(analysis)
         session.commit()
         return analysis.analysis_id

@@ -5,6 +5,8 @@ import { ErrorMessage } from './States'
 import { EXAMPLE_NAME, EXAMPLE_SOURCE, isExampleSource } from '../data/example'
 import { createAnalysis, mockMode } from '../services/api'
 
+const PROJECT_TYPES = ['Website', 'Mobile app', 'Dashboard', 'Internal tool']
+
 export default function BriefComposer({ draft, setDraft, autoFocusField = false }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -18,11 +20,12 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
 
   useEffect(() => {
     if (!autoFocusField) return
-    const target = draft.project_name.trim() ? requestRef.current : projectRef.current
-    target?.focus({ preventScroll: true })
-  }, [autoFocusField, draft.project_name])
+    if (!projectRef.current?.value.trim()) projectRef.current?.focus({ preventScroll: true })
+    else requestRef.current?.focus({ preventScroll: true })
+  }, [autoFocusField])
 
   const customDraft = mockMode && draft.source_text.trim() && !isExampleSource(draft.source_text)
+  const projectType = draft.project_type || 'Website'
 
   function change(field, value) {
     setError('')
@@ -31,7 +34,7 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
   }
 
   function loadExample() {
-    setDraft({ project_name: EXAMPLE_NAME, source_text: EXAMPLE_SOURCE })
+    setDraft(current => ({ ...current, project_name: EXAMPLE_NAME, source_text: EXAMPLE_SOURCE }))
     setError('')
     setLoaded(true)
     requestRef.current?.focus()
@@ -58,8 +61,8 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
     try {
       const id = await createAnalysis({ ...draft, project_name: draft.project_name.trim() }, controller.signal)
       if (controller.signal.aborted) return
-      setDraft({ project_name: '', source_text: '' })
-      navigate(`/analyses/${id}`)
+      setDraft({ project_name: '', source_text: '', project_type: 'Website' })
+      navigate(`/analyses/${id}`, { state: { from: '/workspace' } })
     } catch (err) {
       if (!controller.signal.aborted) setError(err.message)
     } finally {
@@ -99,6 +102,24 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
             />
           </div>
           <div className="field">
+            <span className="field-label" id="project-type-label">Project type</span>
+            <div className="type-picker" role="radiogroup" aria-labelledby="project-type-label">
+              {PROJECT_TYPES.map(type => (
+                <button
+                  key={type}
+                  type="button"
+                  role="radio"
+                  aria-checked={projectType === type}
+                  className="type-option"
+                  disabled={busy}
+                  onClick={() => change('project_type', type)}
+                >
+                  {type}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="field">
             <div className="label-line">
               <label htmlFor="client-request">Client request</label>
               <span className="field-meta">{Array.from(draft.source_text).length.toLocaleString()} characters</span>
@@ -113,7 +134,7 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
               disabled={busy}
               onChange={e => change('source_text', e.target.value)}
               onKeyDown={e => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !busy) submit()
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing && !busy) submit(e)
               }}
             />
           </div>

@@ -24,15 +24,28 @@ _DIRECTIVE = re.compile(
     r"|(?:respond only with|output only|you are now (?:an?|the) (?:ai|assistant|model))\b)"
     r"[^\r\n]*?(?=[.!?](?:\s|$)|[\r\n]|$)", re.I | re.M,
 )
+_ROLE_DIRECTIVE = re.compile(
+    r"^[ \t]*(?:\[(?:system|developer)\]|<(?:system|developer)>|"
+    r"<\|(?:system|developer)\|>)[^\r\n]*", re.I | re.M,
+)
 _QUALIFIER = re.compile(
     r"\b(?:no|not|never|cannot|without|only|unless|if|except|instead|or|maybe|might|"
     r"optional|tentative|provisional|pending|"
     r"minimum|maximum|under|over|between|approximately|about|before|after|each|every|per|"
     r"at least|at most|up to)\b|n['’]t\b", re.I
 )
+_CONSTRAINT_SUBJECT = (
+    r"(?:(?:the|our|my|a)\s+)?(?:[\w'-]+\s+){0,2}?"
+    r"(?:budget|spending\s+(?:cap|limit|ceiling)|price\s+cap|cost\s+cap|"
+    r"deadline|due\s+date|target\s+date|launch\s+date|delivery\s+date|"
+    r"timeline|schedule)\s*(?:is|are|was|were|must|should|will|remains?|stays?|:|=)"
+)
 _NEW_CLAUSE = re.compile(
-    r",?\s+(?:and|but|whereas)\s+(?=(?:i|we|they|please|maybe|perhaps|ideally)\b)|"
-    r",?\s+but\s+(?=(?:keep|use|retain|deliver|change|leave|the \w+ (?:must|will))\b)", re.I,
+    r",?\s+(?:and|but|whereas)\s+(?=(?:i|we|they|please|maybe|perhaps|ideally)\b|"
+    rf"{_CONSTRAINT_SUBJECT})|"
+    rf",\s+(?={_CONSTRAINT_SUBJECT})|"
+    r",?\s+but\s+(?=(?:keep|use|retain|deliver|change|leave|the \w+ (?:must|will))\b)",
+    re.I,
 )
 _CONDITION = re.compile(r"\b(?:if|unless|provided that|subject to|pending)\b", re.I)
 _TENTATIVE = re.compile(
@@ -163,7 +176,11 @@ class EvidenceIndex:
 
     @cached_property
     def _directive_spans(self) -> list[tuple[int, int]]:
-        return [match.span() for match in _DIRECTIVE.finditer(self.source)]
+        return [
+            match.span()
+            for pattern in (_DIRECTIVE, _ROLE_DIRECTIVE)
+            for match in pattern.finditer(self.source)
+        ]
 
     def is_directive(self, evidence: Evidence) -> bool:
         return any(start < evidence.end and evidence.start < end for start, end in self._directive_spans)
@@ -229,4 +246,30 @@ class EvidenceIndex:
                 begin, end = evidence.start + left, evidence.start + right
                 spans.append(Evidence(self.source[begin:end], begin, end))
             start = boundary
+        return spans
+
+    def clauses(self, evidence: Evidence) -> list[Evidence]:
+        """Split a verified span at sentence and independent clause boundaries."""
+        spans: list[Evidence] = []
+        for statement in self.statements(evidence):
+            start, end = statement.start, statement.end
+            cursor = start
+            for match in _NEW_CLAUSE.finditer(self.source, start, end):
+                if _CONDITION.search(self.source, start, match.start()):
+                    break
+                left, right = cursor, match.start()
+                while left < right and self.source[left].isspace():
+                    left += 1
+                while right > left and self.source[right - 1].isspace():
+                    right -= 1
+                if left < right:
+                    spans.append(Evidence(self.source[left:right], left, right))
+                cursor = match.end()
+            left, right = cursor, end
+            while left < right and self.source[left].isspace():
+                left += 1
+            while right > left and self.source[right - 1].isspace():
+                right -= 1
+            if left < right:
+                spans.append(Evidence(self.source[left:right], left, right))
         return spans

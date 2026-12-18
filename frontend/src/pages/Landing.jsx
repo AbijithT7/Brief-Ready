@@ -1,20 +1,48 @@
 ﻿import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useAuth } from '../auth/AuthContext'
+import AccountMenu from '../components/AccountMenu'
 import MosaicPromptTemplate from '../components/MosaicPromptTemplate.tsx'
 import { EXAMPLE_ID, EXAMPLE_NAME, EXAMPLE_SOURCE, isExampleSource } from '../data/example'
 import { createAnalysis, mockMode } from '../services/api'
 
 const MIN_ANALYSIS_MS = 1800
 
-export default function Landing() {
+export default function Landing({ setDraft }) {
   const navigate = useNavigate()
+  const { isAuthenticated, isDemo, isLoading } = useAuth()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const submission = useRef(null)
 
   useEffect(() => () => submission.current?.abort(), [])
 
-  async function analyse({ prompt, projectName }) {
+  function saveDraft({ prompt, projectName, platform }) {
+    setDraft(current => ({
+      project_name: projectName || current.project_name,
+      source_text: prompt || current.source_text,
+      project_type: platform || current.project_type,
+    }))
+  }
+
+  function startBrief(values) {
+    if (isDemo) {
+      navigate('/workspace')
+      return
+    }
+    if (values && (values.prompt || values.projectName)) saveDraft(values)
+    navigate('/new')
+  }
+
+  function submit(values) {
+    if (!mockMode && (!isAuthenticated || isDemo)) {
+      startBrief(values)
+      return false
+    }
+    analyse(values)
+  }
+
+  async function analyse({ prompt, projectName, platform }) {
     submission.current?.abort()
     const controller = new AbortController()
     submission.current = controller
@@ -22,7 +50,7 @@ export default function Landing() {
     setError('')
     try {
       const [id] = await Promise.all([
-        createAnalysis({ project_name: projectName.trim(), source_text: prompt }, controller.signal),
+        createAnalysis({ project_name: projectName.trim(), source_text: prompt, project_type: platform }, controller.signal),
         new Promise(resolve => setTimeout(resolve, MIN_ANALYSIS_MS)),
       ])
       if (controller.signal.aborted) return
@@ -30,6 +58,11 @@ export default function Landing() {
     } catch (err) {
       if (err.name === 'AbortError') return
       setPending(false)
+      if (err.status === 401) {
+        saveDraft({ prompt, projectName, platform })
+        navigate('/new')
+        return
+      }
       setError(err.message || 'Could not analyse this client message. Please try again.')
     }
   }
@@ -51,7 +84,7 @@ export default function Landing() {
       return
     }
     if (destination.includes('message') || destination.includes('paste')) {
-      navigate('/new')
+      startBrief()
       return
     }
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -71,11 +104,14 @@ export default function Landing() {
     submitLabel={submitLabel}
     pending={pending}
     error={error}
+    signedIn={isAuthenticated || isLoading}
+    startLabel={isDemo ? 'Explore demo' : 'Start a brief'}
+    accountSlot={isAuthenticated ? <AccountMenu className="account-menu-public" /> : null}
     onPromptChange={() => { if (error) setError('') }}
     onOpenLibrary={() => navigate('/library')}
-    onOpenWorkspace={() => navigate('/workspace')}
     onStop={stop}
-    onSubmit={analyse}
+    onSubmit={submit}
+    onGetStarted={startBrief}
     onPlanSelect={chooseStage}
   />
 }

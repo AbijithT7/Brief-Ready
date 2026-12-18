@@ -14,6 +14,7 @@ def test_full_persistent_workflow(client, app):
         ])
         q = ClarificationQuestion(question='How many projects should the gallery show?', priority='P1', related_item=a.items[0])
         a.questions=[q]
+        a.owner = client.test_owner
         s.add(a); s.commit(); aid=str(a.analysis_id); qid=str(q.id); iid=str(a.items[0].id)
     path=f'/api/analyses/{aid}'
     assert client.patch(path,json={'project_name':'Renamed launch'}).json()['project_name']=='Renamed launch'
@@ -79,6 +80,7 @@ def test_legacy_manual_checklist_gains_persisted_drafts(client, app):
                 status="confirmed", start_offset=0, end_offset=len(quote),
             )],
         )
+        saved.owner = client.test_owner
         session.add(saved)
         session.commit()
         path = f"/api/analyses/{saved.analysis_id}"
@@ -177,6 +179,7 @@ def test_deliverables_split_categorise_exclude_and_incorporate_clarifications(cl
             related_item=a.items[1],
         )
         a.questions = [q]
+        a.owner = client.test_owner
         s.add(a)
         s.commit()
         aid = str(a.analysis_id)

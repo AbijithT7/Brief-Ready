@@ -1,6 +1,39 @@
 import { expect, test } from '@playwright/test'
 import { evidenceRange, vagueRange } from '../src/utils/review'
 
+async function signIn(page, request) {
+  const id = crypto.randomUUID()
+  const response = await request.post('http://127.0.0.1:8018/api/auth/register', {
+    data: {email: id + '@example.test', password: crypto.randomUUID()},
+  })
+  expect(response.ok()).toBeTruthy()
+  const {token} = await response.json()
+  await page.addInitScript(value => sessionStorage.setItem('briefready.session', value), token)
+  return {headers: {Authorization: 'Bearer ' + token}}
+}
+
+async function proxyBackend(page) {
+  await page.route('**/contract-test/api/**', async route => {
+    const url = route.request().url().replace('http://127.0.0.1:5186/contract-test', 'http://127.0.0.1:8018')
+    await route.fulfill({ response: await route.fetch({ url }) })
+  })
+}
+
+async function registerApi(request) {
+  const email = crypto.randomUUID() + '@example.test'
+  const password = crypto.randomUUID()
+  const response = await request.post('http://127.0.0.1:8018/api/auth/register', { data: { email, password } })
+  expect(response.ok()).toBeTruthy()
+  const auth = await response.json()
+  return { ...auth, email, password }
+}
+
+async function loginWithForm(page, account) {
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+}
+
 test('the API adapter follows the contract and recovers from failed requests', async ({ page }) => {
   const id = '891fa7d1-b311-44e3-a563-bcb8c6b99c64'
   const itemId = '10d27c77-ac34-411b-8edc-3d598b867dd8'
@@ -23,13 +56,21 @@ test('the API adapter follows the contract and recovers from failed requests', a
   let releaseDetail
   const detailGate = new Promise(resolve => { releaseDetail = resolve })
   const requests = []
+  await page.addInitScript(() => {
+    localStorage.setItem('briefready.session', 'contract-token')
+    localStorage.setItem('briefready.owner', 'contract-owner')
+    localStorage.setItem('briefready.auth', JSON.stringify({ owner: 'contract-owner', email: 'contract@example.test', demo: false }))
+  })
   await page.route('**/contract-test/api/**', async route => {
     const req = route.request()
     const path = new URL(req.url()).pathname.replace('/contract-test', '')
     requests.push([req.method(), path])
+    if (path === '/api/auth/me') {
+      return route.fulfill({ json: { owner: 'contract-owner', email: 'contract@example.test', demo: false } })
+    }
     if (path === '/api/analyse') {
       expect(req.method()).toBe('POST')
-      expect(req.postDataJSON()).toEqual({ project_name: 'Client portal', source_text: source })
+      expect(req.postDataJSON()).toEqual({ project_name: 'Client portal', source_text: source, project_type: 'Website' })
       await postGate
       return route.fulfill({ status: 201, json: analysis })
     }
@@ -66,6 +107,9 @@ test('the API adapter follows the contract and recovers from failed requests', a
       }
       return route.fulfill({ json: [analysis] })
     }
+    if (path === `/api/analyses/${id}/scope/versions/latest`) {
+      return route.fulfill({ status: 404, json: { detail: 'Approved scope not found.' } })
+    }
     throw new Error('Unexpected request ' + path)
   })
   await page.goto('/')
@@ -73,7 +117,7 @@ test('the API adapter follows the contract and recovers from failed requests', a
   await page.getByLabel('Project name').fill('Client portal')
   await page.getByRole('textbox', { name: 'Client request', exact: true }).fill(source)
   await page.getByRole('button', { name: 'Analyse request' }).click()
-  await expect(page.getByRole('button', { name: 'Opening brief…' })).toBeDisabled()
+  await expect(page.getByRole('progressbar', { name: 'Analysing client message' })).toBeVisible()
   releasePost()
   const card = page.locator('.requirement-card.selected')
   const mark = page.locator('.source-body mark')
@@ -134,12 +178,13 @@ test('evidence lookup verifies offsets and refuses ambiguous passages', () => {
 
 
 test('example PDF download uses the real backend without saving a project', async ({ page, request }) => {
+  const auth = await signIn(page, request)
   await page.route('**/contract-test/api/**', async route => {
     const url = route.request().url().replace(/http:\/\/127\.0\.0\.1:5186\/contract-test/, 'http://127.0.0.1:8018')
     const response = await route.fetch({ url })
     await route.fulfill({ response })
   })
-  const before = await (await request.get('http://127.0.0.1:8018/api/analyses')).json()
+  const before = await (await request.get('http://127.0.0.1:8018/api/analyses', auth)).json()
   const id = '8011cd70-64e1-4300-8000-000000000001'
   await page.goto(`/analyses/${id}`)
   await page.getByRole('button', { name: 'Export brief' }).click()
@@ -157,12 +202,13 @@ test('example PDF download uses the real backend without saving a project', asyn
   const bytes = await readFile(await file.path())
   expect(bytes.subarray(0,8).toString()).toBe('%PDF-1.4')
   expect(bytes.includes(Buffer.from('/ToUnicode'))).toBe(true)
-  const after = await (await request.get('http://127.0.0.1:8018/api/analyses')).json()
+  const after = await (await request.get('http://127.0.0.1:8018/api/analyses', auth)).json()
   expect(after.length).toBe(before.length)
 })
 
 
-test('complete workflow persists through the real database', async ({page}) => {
+test('complete workflow persists through the real database', async ({page, request}) => {
+  await signIn(page, request)
   await page.route('**/contract-test/api/**', async route => {
     const url=route.request().url().replace(/http:\/\/127\.0\.0\.1:5186\/contract-test/, 'http://127.0.0.1:8018')
     await route.fulfill({response:await route.fetch({url})})
@@ -200,7 +246,8 @@ test('complete workflow persists through the real database', async ({page}) => {
   await expect(page.getByRole('alert')).toContainText('Analysis not found')
 })
 
-test('stage 1 persistence: deleted deliverables stay dismissed and clarifications remain structured in real DB', async ({ page }) => {
+test('stage 1 persistence: deleted deliverables stay dismissed and clarifications remain structured in real DB', async ({ page, request }) => {
+  await signIn(page, request)
   await page.route('**/contract-test/api/**', async route => {
     const url = route.request().url().replace(/http:\/\/127\.0\.0\.1:5186\/contract-test/, 'http://127.0.0.1:8018')
     await route.fulfill({ response: await route.fetch({ url }) })
@@ -250,4 +297,691 @@ test('stage 1 persistence: deleted deliverables stay dismissed and clarification
   expect(md).toContain('Contact form')
   expect(md).not.toContain('Project gallery — Display fifteen projects')
   await page.getByRole('button', { name: 'Close export' }).click()
+})
+
+test('judge signs in from the landing page, asks the mascot and exports NOIR', async ({page}) => {
+  await page.route('**/contract-test/api/**', async route => {
+    const url = route.request().url().replace('http://127.0.0.1:5186/contract-test', 'http://127.0.0.1:8018')
+    await route.fulfill({response: await route.fetch({url})})
+  })
+  await page.goto('/')
+  const demoResponse = page.waitForResponse(response => response.url().endsWith('/api/auth/demo')
+    && response.request().method() === 'GET')
+  await page.getByRole('link', {name:'Sign in', exact:true}).filter({visible:true}).first().click()
+  const {email, password} = await (await demoResponse).json()
+  const demo = page.getByRole('region', {name:'Demo Credentials'})
+  await expect(demo).toContainText(email)
+  await expect(demo).toContainText(password)
+  const authPosts = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().includes('/api/auth/')) authPosts.push(request.url())
+  })
+  await demo.getByRole('button', {name:'Fill Demo Credentials'}).click()
+  await expect(page.getByLabel('Email', {exact:true})).toHaveValue(email)
+  await expect(page.getByLabel('Password', {exact:true})).toHaveValue(password)
+  await expect(page).toHaveURL(/\/login$/)
+  expect(authPosts).toEqual([])
+  await page.getByRole('button', {name:'Sign in', exact:true}).click()
+  await expect(page).toHaveURL(/\/workspace$/)
+  await expect(page.getByRole('heading', {name:'Workspace', exact:true})).toBeVisible()
+  await expect(page.getByText('Demo account', {exact:true}).first()).toBeVisible()
+  await page.getByRole('link', {name:'NOIR e-commerce'}).click()
+  await expect(page.getByRole('heading', {name:'NOIR e-commerce'})).toBeVisible()
+  await page.getByRole('button', {name:'Ask about this brief'}).click()
+  await page.getByPlaceholder('What is still missing?').fill('What is the budget?')
+  await page.getByRole('button', {name:'Ask', exact:true}).click()
+  await expect(page.locator('.guide-widget [aria-live]')).toContainText('budget')
+  await page.getByRole('button', {name:'Dismiss guide'}).click()
+  await page.getByRole('button', {name:'Export brief'}).click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', {name:'Download PDF', exact:true}).click()
+  expect((await download).suggestedFilename()).toBe('noir-e-commerce.pdf')
+  await page.getByRole('button',{name:'Close export'}).click()
+  await page.getByRole('button', {name:/Account menu/}).click()
+  await page.getByRole('menuitem', {name:'Sign out'}).click()
+  await expect(page.getByRole('heading',{name:'Sign in to BriefReady'})).toBeVisible()
+})
+
+test('auth forms fit desktop and mobile, and only show friendly auth errors', async ({page}) => {
+  await page.route('**/contract-test/api/auth/demo', route =>
+    route.fulfill({status: 503, json: {detail: 'Internal demo error'}}))
+  await page.route('**/contract-test/api/auth/login', route =>
+    route.fulfill({status: 500, json: {detail: 'Internal authentication error'}}))
+
+  for (const viewport of [{width: 1440, height: 900}, {width: 390, height: 844}, {width: 320, height: 568}]) {
+    await page.setViewportSize(viewport)
+    await page.goto('/login')
+    await expect(page.getByRole('status')).toHaveText('Demo credentials are currently unavailable.')
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    const card = await page.getByRole('main').boundingBox()
+    expect(card.x).toBeGreaterThan(0)
+    expect(card.x * 2 + card.width).toBeCloseTo(viewport.width, 0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
+    for (const label of ['Email', 'Password']) {
+      const field = page.getByLabel(label, {exact:true})
+      await expect(field).toBeVisible()
+      expect((await field.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    }
+    await page.getByRole('button', {name:'Register with your email'}).click()
+    await expect(page.getByRole('heading', {name:'Create your account'})).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
+  }
+
+  await page.getByRole('button', {name:'Use an existing account'}).click()
+  await page.getByLabel('Email', {exact:true}).fill('person@example.test')
+  await page.getByLabel('Password', {exact:true}).fill('example-password')
+  await page.getByRole('button', {name:'Sign in', exact:true}).click()
+  await expect(page.getByRole('alert')).toHaveText('We couldn’t sign you in. Please try again.')
+  await page.getByRole('button', {name:'Register with your email'}).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('personal account registers, logs out and signs back into its workspace', async ({page}) => {
+  await page.route('**/contract-test/api/**', async route => {
+    const url = route.request().url().replace('http://127.0.0.1:5186/contract-test', 'http://127.0.0.1:8018')
+    await route.fulfill({response: await route.fetch({url})})
+  })
+  const email = crypto.randomUUID() + '@example.test'
+  const password = crypto.randomUUID()
+  await page.goto('/login')
+  await page.getByRole('button', {name:'Register with your email'}).click()
+  await page.getByLabel('Email', {exact:true}).fill(email)
+  await page.getByLabel('Password', {exact:true}).fill(password)
+  await page.getByRole('button', {name:'Create account', exact:true}).click()
+  await expect(page.getByRole('heading', {name:'Workspace', exact:true})).toBeVisible()
+  await page.getByRole('button', {name:/Account menu/}).click()
+  await page.getByRole('menuitem', {name:'Sign out'}).click()
+  await page.getByLabel('Email', {exact:true}).fill(email)
+  await page.getByLabel('Password', {exact:true}).fill(crypto.randomUUID())
+  await page.getByRole('button', {name:'Sign in', exact:true}).click()
+  await expect(page.getByRole('alert')).toHaveText('Email or password is incorrect.')
+  await page.getByLabel('Password', {exact:true}).fill(password)
+  await page.getByRole('button', {name:'Sign in', exact:true}).click()
+  await expect(page.getByRole('heading', {name:'Workspace', exact:true})).toBeVisible()
+  await page.evaluate(() => { localStorage.clear(); sessionStorage.clear() })
+  await page.goto('/workspace')
+  await expect(page.getByRole('heading', {name:'Sign in to BriefReady'})).toBeVisible()
+})
+
+test('TEST A: new personal user registers, creates a brief, and keeps session after refresh', async ({ page }) => {
+  await proxyBackend(page)
+  const email = crypto.randomUUID() + '@example.test'
+  const password = crypto.randomUUID()
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Sign in', exact: true }).filter({ visible: true }).first().click()
+  await page.getByRole('button', { name: 'Register with your email' }).click()
+  await page.getByLabel('Email', { exact: true }).fill(email)
+  await page.getByLabel('Password', { exact: true }).fill(password)
+  await page.getByRole('button', { name: 'Create account', exact: true }).click()
+  await expect(page).toHaveURL(/\/workspace$/)
+  await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'No saved briefs in your workspace yet' })).toBeVisible()
+  await page.getByRole('button', { name: /Account menu/ }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
+  await loginWithForm(page, { email, password })
+  await expect(page).toHaveURL(/\/workspace$/)
+  await page.getByRole('link', { name: 'Start a New Brief', exact: true }).first().click()
+  await expect(page).toHaveURL(/\/new$/)
+  await page.getByLabel('Project name').pressSequentially('Personal journey brief')
+  await expect(page.getByLabel('Project name')).toHaveValue('Personal journey brief')
+  await page.getByRole('radio', { name: 'Mobile app' }).click()
+  await expect(page.getByRole('radio', { name: 'Mobile app' })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('textbox', { name: 'Client request', exact: true }).fill('Build a project gallery and create a contact form.')
+  const analysisRequest = page.waitForRequest('**/api/analyse')
+  await page.getByRole('button', { name: 'Analyse request' }).click()
+  expect((await analysisRequest).postDataJSON().project_type).toBe('Mobile app')
+  await expect(page.getByRole('heading', { name: 'Personal journey brief' })).toBeVisible()
+  await expect(page).toHaveURL(/\/analyses\//)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Personal journey brief' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Account menu/ })).toBeVisible()
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /Account menu/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0)
+})
+
+test('TEST B: returning user restores session, opens My Projects, resumes a brief and signs out', async ({ page, request }) => {
+  const auth = await registerApi(request)
+  const created = await request.post('http://127.0.0.1:8018/api/analyse', {
+    headers: { Authorization: 'Bearer ' + auth.token },
+    data: { project_name: 'Returning user brief', source_text: 'Build a project gallery and create a contact form.' },
+  })
+  expect(created.status()).toBe(201)
+  const { analysis_id: returningId } = await created.json()
+  await proxyBackend(page)
+  await page.goto('/login')
+  await loginWithForm(page, auth)
+  await expect(page).toHaveURL(/\/workspace$/)
+  await page.goto('/workspace')
+  await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Returning user brief' })).toBeVisible()
+  const account = page.getByRole('button', { name: /Account menu/ })
+  await account.focus()
+  await account.press('ArrowDown')
+  await expect(page.getByRole('menuitem', { name: 'My Workspace' })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('menuitem', { name: 'My Projects' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/library$/)
+  await page.getByRole('link', { name: 'Returning user brief' }).click()
+  await expect(page.getByRole('heading', { name: 'Returning user brief' })).toBeVisible()
+  for (const tab of [/^Requirements/, /^Vague terms/, /^Questions/, /^Deliverables/]) {
+    await page.getByRole('navigation', { name: 'Brief sections' }).getByRole('button', { name: tab }).click()
+  }
+  await page.goBack()
+  await expect(page).toHaveURL(/view=questions$/)
+  await page.getByRole('link', { name: 'Brief library', exact: true }).filter({ visible: true }).first().click()
+  await expect(page).toHaveURL(/\/library$/)
+  await page.getByRole('searchbox', { name: 'Search briefs' }).fill('Returning')
+  const row = page.locator('article').filter({
+    has: page.locator(`a[href="/analyses/${returningId}"]`),
+  })
+  await row.getByRole('button', { name: 'Rename' }).click()
+  await row.getByLabel('Project name').fill('Returning project renamed')
+  await row.getByRole('button', { name: 'Save name' }).click()
+  const renamed = page.locator('article').filter({ hasText: 'Returning project renamed' })
+  await expect(renamed).toBeVisible()
+  await renamed.getByRole('button', { name: 'Delete', exact: true }).click()
+  await renamed.getByRole('button', { name: 'Cancel' }).click()
+  await expect(renamed).toBeVisible()
+  await renamed.getByRole('button', { name: 'Delete', exact: true }).click()
+  await renamed.getByRole('button', { name: 'Delete permanently' }).click()
+  await expect(renamed).toHaveCount(0)
+  await page.getByRole('button', { name: /Account menu/ }).click()
+  await page.getByRole('menuitem', { name: 'Account Settings' }).click()
+  await expect(page).toHaveURL(/\/account$/)
+  await expect(page.getByRole('heading', { name: 'Account settings' })).toBeVisible()
+  await page.getByRole('button', { name: /Account menu/ }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page.getByRole('heading', { name: 'Sign in to BriefReady' })).toBeVisible()
+})
+
+test('TEST C: demo credentials fill, demo dashboard, refresh persistence and data isolation', async ({ page, request }) => {
+  await proxyBackend(page)
+  await page.goto('/login')
+  const demo = page.getByRole('region', { name: 'Demo Credentials' })
+  await expect(demo).toContainText('judge@briefready.example')
+  const authPosts = []
+  page.on('request', req => {
+    if (req.method() === 'POST' && req.url().includes('/api/auth/')) authPosts.push(req.url())
+  })
+  await demo.getByRole('button', { name: 'Fill Demo Credentials' }).click()
+  await expect(page.getByLabel('Email', { exact: true })).toHaveValue('judge@briefready.example')
+  await expect(page.getByLabel('Password', { exact: true })).not.toHaveValue('')
+  expect(authPosts).toEqual([])
+  const issued = page.waitForResponse('**/api/auth/login')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  const demoSession = await (await issued).json()
+  await expect(page).toHaveURL(/\/workspace$/)
+  await expect(page.getByText('Demo account', { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('link', { name: 'NOIR e-commerce' })).toBeVisible()
+  await page.getByRole('link', { name: 'NOIR e-commerce' }).click()
+  await expect(page.getByRole('heading', { name: 'NOIR e-commerce' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'NOIR e-commerce' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Account menu/ })).toBeVisible()
+  await page.getByRole('button', { name: /Account menu/ }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page.getByRole('button', { name: 'Register with your email' })).toBeVisible()
+  expect((await request.get('http://127.0.0.1:8018/api/auth/me', {
+    headers: { Authorization: 'Bearer ' + demoSession.token },
+  })).status()).toBe(401)
+  await page.goto('/login')
+  await page.getByRole('button', { name: 'Register with your email' }).click()
+  const email = crypto.randomUUID() + '@example.test'
+  await page.getByLabel('Email', { exact: true }).fill(email)
+  await page.getByLabel('Password', { exact: true }).fill(crypto.randomUUID())
+  await page.getByRole('button', { name: 'Create account', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'No saved briefs in your workspace yet' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'NOIR e-commerce' })).toHaveCount(0)
+})
+
+test('TEST D: unauthenticated visitor browses public sections and returns to intended destination', async ({ page, request }) => {
+  const auth = await registerApi(request)
+  await proxyBackend(page)
+  await page.goto('/')
+  const nav = page.getByRole('navigation', { name: 'Sections' })
+  await expect(nav.getByRole('button', { name: 'Outputs' })).toBeVisible()
+  await expect(nav.getByRole('button', { name: 'How it works' })).toBeVisible()
+  await expect(nav.getByRole('button', { name: 'Brief Library' })).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'Sign in' })).toBeVisible()
+  await nav.getByRole('button', { name: 'Outputs' }).click()
+  await expect(nav.getByRole('button', { name: 'Outputs' })).toHaveAttribute('aria-current', 'true')
+  await nav.getByRole('button', { name: 'How it works' }).click()
+  await expect(nav.getByRole('button', { name: 'How it works' })).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByRole('button', { name: 'Start a brief' })).toBeVisible()
+  await nav.getByRole('button', { name: 'Brief Library' }).click()
+  await expect(page).toHaveURL(/\/library$/)
+  await expect(page.getByRole('heading', { name: 'Public examples' })).toBeVisible()
+  await page.getByRole('link', { name: 'View example brief' }).click()
+  await page.getByRole('button', { name: 'Export brief' }).click()
+  await expect(page.getByRole('link', { name: 'Sign in to download PDF' })).toBeVisible()
+  await page.getByRole('button', { name: 'Close export' }).click()
+  await page.getByRole('link', { name: 'BriefReady home' }).click()
+  await page.getByRole('button', { name: 'Start a brief' }).click()
+  await expect(page).toHaveURL(/\/login\?next=%2Fnew$/)
+  await page.getByLabel('Email', { exact: true }).fill(auth.email)
+  await page.getByLabel('Password', { exact: true }).fill(auth.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page).toHaveURL(/\/new$/)
+  await expect(page.getByLabel('Project name')).toBeVisible()
+})
+
+test('TEST E: responsive navigation, login, homepage and workspace work on desktop, tablet and mobile', async ({ page, request }, info) => {
+  const auth = await registerApi(request)
+  const created = await request.post('http://127.0.0.1:8018/api/analyse', {
+    headers: { Authorization: 'Bearer ' + auth.token },
+    data: { project_name: 'Responsive workspace', source_text: 'Build a project gallery.' },
+  })
+  expect(created.ok()).toBeTruthy()
+  const brief = await created.json()
+  await proxyBackend(page)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  for (const width of [1440, 820, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await expect(page.getByRole('heading', { name: 'New analysis' })).toBeVisible()
+    if (width <= 980) {
+      const toggle = page.getByRole('button', { name: 'Open menu' })
+      await toggle.click()
+      await expect(page.locator('.mpt-sheet').getByRole('button', { name: 'Outputs', exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(toggle).toBeFocused()
+    }
+    const controls = await page.locator('.mpt-tools button, .mpt-hint').evaluateAll(elements =>
+      elements.map(element => {
+        const { left, right, top, bottom } = element.getBoundingClientRect()
+        return { left, right, top, bottom }
+      }))
+    expect(controls).toHaveLength(9)
+    for (const [index, box] of controls.entries()) {
+      expect(box.left).toBeGreaterThanOrEqual(0)
+      expect(box.right).toBeLessThanOrEqual(width + 1)
+      for (const other of controls.slice(index + 1)) {
+        expect(Math.min(box.right, other.right) > Math.max(box.left, other.left) &&
+          Math.min(box.bottom, other.bottom) > Math.max(box.top, other.top)).toBe(false)
+      }
+    }
+    await page.screenshot({ path: info.outputPath(`home-${width}.png`) })
+    await page.goto('/login')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await expect(page.getByLabel('Email', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Fill Demo Credentials' })).toBeEnabled()
+    await page.screenshot({ path: info.outputPath(`login-${width}.png`), mask: [page.locator('.account-demo dd')] })
+  }
+  await page.goto('/login')
+  await loginWithForm(page, auth)
+  await expect(page).toHaveURL(/\/workspace$/)
+  for (const width of [1440, 820, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/workspace')
+    await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await expect(page.getByRole('button', { name: /Account menu/ })).toBeVisible()
+    const mainNav = page.getByRole('navigation', { name: 'Main navigation' })
+    if (width <= 760) {
+      const toggle = page.getByRole('button', { name: 'Open navigation' })
+      await expect(toggle).toBeVisible()
+      await expect(mainNav.getByRole('link', { name: 'Brief library' })).toBeHidden()
+      await toggle.click()
+      await expect(mainNav.getByRole('link', { name: 'Brief library' })).toBeVisible()
+    } else {
+      await expect(mainNav.getByRole('link', { name: 'Brief library' })).toBeVisible()
+    }
+    await page.getByRole('button', { name: /Account menu/ }).click()
+    const box = await page.locator('.account-dropdown').boundingBox()
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(width)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu', { name: 'Account menu' })).toBeHidden()
+    await page.getByRole('link', { name: 'Responsive workspace' }).click()
+    await expect(page).toHaveURL(new RegExp(brief.analysis_id + '$'))
+    await expect(page.getByRole('heading', { name: 'Responsive workspace' })).toBeVisible()
+    await page.getByRole('navigation', { name: 'Brief sections' }).getByRole('button', { name: /^Questions/ }).click()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath(`workspace-${width}.png`) })
+  }
+})
+
+test('Scope Time Machine is accessible from an authenticated saved brief', async ({ page, request }) => {
+  const auth = await registerApi(request)
+  const created = await request.post('http://127.0.0.1:8018/api/analyse', {
+    headers: { Authorization: 'Bearer ' + auth.token },
+    data: { project_name: 'Scope history brief', source_text: 'Build a project gallery.' },
+  })
+  const brief = await created.json()
+  const accepted = await request.patch(`http://127.0.0.1:8018/api/items/${brief.items[0].id}`, {
+    headers: { Authorization: 'Bearer ' + auth.token }, data: { user_status: 'accepted' },
+  })
+  expect(accepted.ok()).toBeTruthy()
+  await proxyBackend(page)
+  await page.addInitScript(({ token, owner, email }) => {
+    localStorage.setItem('briefready.session', token)
+    localStorage.setItem('briefready.owner', owner)
+    localStorage.setItem('briefready.auth', JSON.stringify({ owner, email, demo: false }))
+  }, { token: auth.token, owner: auth.owner, email: auth.email })
+  await page.goto(`/analyses/${brief.analysis_id}`)
+  await page.getByRole('button', { name: 'Scope Time Machine' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Scope Time Machine' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: /Publish approved scope baseline/ }).click()
+  await expect(dialog.getByText('Approved scope · version 1')).toBeVisible()
+  await dialog.getByRole('textbox', { name: 'New client message to compare with approved scope' }).fill('Add a search widget.')
+  await dialog.getByRole('button', { name: 'Analyse scope update' }).click()
+  await dialog.getByRole('button', { name: 'Approve', exact: true }).click()
+  await expect(dialog.getByText('Approved scope · version 2')).toBeVisible()
+  await dialog.getByLabel('Scope version').selectOption('1')
+  await expect(dialog.getByText('Approved scope · version 1')).toBeVisible()
+  await expect(dialog.locator('.scope-requirements')).not.toContainText('search widget')
+  const response = page.waitForResponse(r => r.url().endsWith('/export.pdf?scope_version=1'))
+  const download = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Download version 1 PDF' }).click()
+  expect((await response).status()).toBe(200)
+  expect((await download).suggestedFilename()).toBe('scope-history-brief-scope-v1.pdf')
+  await dialog.getByRole('button', { name: 'Close Scope Time Machine' }).click()
+  await expect(dialog).toHaveCount(0)
+})
+
+test('a guest composer carries project name, source and type through sign-in without analysing', async ({ page, request }) => {
+  const auth = await registerApi(request)
+  await proxyBackend(page)
+  const posts = []
+  page.on('request', req => { if (req.url().endsWith('/api/analyse')) posts.push(req.method()) })
+  await page.goto('/')
+  await page.getByLabel('Project name').fill('Guest intake')
+  await page.getByRole('textbox', { name: 'Client request', exact: true }).fill('Build a dashboard for weekly reports.')
+  await page.getByRole('radio', { name: 'Dashboard' }).click()
+  await page.getByRole('button', { name: 'Analyse request' }).click()
+  await expect(page).toHaveURL(/\/login\?next=%2Fnew$/)
+  expect(posts).toEqual([])
+  await loginWithForm(page, auth)
+  await expect(page.getByLabel('Project name')).toHaveValue('Guest intake')
+  await expect(page.getByRole('textbox', { name: 'Client request', exact: true })).toHaveValue('Build a dashboard for weekly reports.')
+  await expect(page.getByRole('radio', { name: 'Dashboard' })).toHaveAttribute('aria-checked', 'true')
+})
+
+test('protected navigation waits for restoration and distinguishes offline from expired sessions', async ({ page, request }) => {
+  const auth = await registerApi(request)
+  await proxyBackend(page)
+  await page.goto('/login')
+  await loginWithForm(page, auth)
+  await expect(page).toHaveURL(/\/workspace$/)
+  let complete
+  const gate = new Promise(resolve => { complete = resolve })
+  const me = '**/api/auth/me'
+  const finishMe = async route => {
+    await gate
+    await route.fulfill({ status: 503, json: { detail: 'Temporarily unavailable' } })
+  }
+  await page.route(me, finishMe)
+  await page.goto('/account?return=1')
+  await expect(page.getByText('Restoring your session…')).toBeVisible()
+  await expect(page.getByRole('button', { name: /Account menu/ })).toHaveCount(0)
+  complete()
+  await expect(page.getByRole('alert')).toContainText('couldn’t verify your session')
+  await expect(page).toHaveURL(/\/account\?return=1$/)
+  await page.unroute(me, finishMe)
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByRole('heading', { name: 'Account settings' })).toBeVisible()
+  const cors = await page.evaluate(async () => {
+    const token = localStorage.getItem('briefready.session')
+    const response = await fetch('http://127.0.0.1:8018/api/auth/me', { headers: { Authorization: 'Bearer ' + token } })
+    return { status: response.status, cookie: document.cookie, account: await response.json() }
+  })
+  expect(cors.status).toBe(200)
+  expect(cors.cookie).toBe('')
+  expect(cors.account.email).toBe(auth.email)
+
+  const token = await page.evaluate(() => localStorage.getItem('briefready.session'))
+  expect((await request.post('http://127.0.0.1:8018/api/auth/logout', {
+    headers: { Authorization: 'Bearer ' + token },
+  })).status()).toBe(204)
+  await page.reload()
+  await expect(page).toHaveURL(/\/login\?next=%2Faccount%3Freturn%3D1&expired=1$/)
+  await loginWithForm(page, auth)
+  await expect(page).toHaveURL(/\/account\?return=1$/)
+})
+
+test('sign-out synchronizes tabs and a delayed 401 cannot clear another account session', async ({ page, request, context }) => {
+  const first = await registerApi(request)
+  const second = await registerApi(request)
+  await proxyBackend(page)
+  await page.goto('/login')
+  await loginWithForm(page, first)
+  await expect(page).toHaveURL(/\/workspace$/)
+  const other = await context.newPage()
+  await proxyBackend(other)
+  await other.goto('/workspace')
+  await expect(other.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible()
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await page.route('**/api/analyses?late=1', async route => {
+    await gate
+    await route.fulfill({ status: 401, json: { detail: 'Old session' } })
+  })
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: /Account menu/ })).toBeVisible()
+  const sent = page.waitForRequest('**/api/analyses?late=1')
+  const delayed = page.evaluate(async () => {
+    const { request } = await import('/src/services/api.js')
+    try { await request('/api/analyses?late=1') } catch (error) { return error.status }
+  })
+  await sent
+  await other.getByRole('button', { name: /Account menu/ }).click()
+  const unavailable = route => route.abort('failed')
+  await other.route('**/api/auth/logout', unavailable)
+  await other.getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(other.getByRole('alert')).toHaveText(/Could not sign out/)
+  await other.unroute('**/api/auth/logout', unavailable)
+  await other.getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(other.getByRole('heading', { name: 'Sign in to BriefReady' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Sign in' })).toBeVisible()
+  await loginWithForm(other, second)
+  await expect(other).toHaveURL(/\/workspace$/)
+  await page.getByRole('button', { name: /Account menu/ }).click()
+  await expect(page.getByText(second.email, { exact: true })).toBeVisible()
+  release()
+  expect(await delayed).toBe(401)
+  await expect(page.getByText(second.email, { exact: true })).toBeVisible()
+})
+
+test('Misunderstanding Simulator compares options and sends confirmed answers to scope review', async ({ page, request }) => {
+  const auth = await registerApi(request)
+  const headers = { Authorization: 'Bearer ' + auth.token }
+  const source = 'Build a modern homepage.'
+  const created = await request.post('http://127.0.0.1:8018/api/analyse', {
+    headers, data: { project_name: 'Simulator review brief', source_text: source },
+  })
+  expect(created.ok()).toBeTruthy()
+  const brief = await created.json()
+  const accepted = await request.patch(`http://127.0.0.1:8018/api/items/${brief.items[0].id}`, {
+    headers, data: { user_status: 'accepted' },
+  })
+  expect(accepted.ok()).toBeTruthy()
+  const baseline = await request.post(`http://127.0.0.1:8018/api/analyses/${brief.analysis_id}/scope/versions`, { headers })
+  expect(baseline.status()).toBe(201)
+
+  await proxyBackend(page)
+  await page.goto(`/analyses/${brief.analysis_id}?view=questions`)
+  await loginWithForm(page, auth)
+  await page.getByRole('button', { name: 'Compare interpretations' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Misunderstanding Simulator' })
+  const editorial = dialog.getByRole('article').filter({ hasText: 'Editorial homepage' })
+  const interactive = dialog.getByRole('article').filter({ hasText: 'Interactive homepage' })
+  await expect(editorial.locator('blockquote')).toHaveText(source)
+  await expect(interactive.getByText('Material scope impact')).toBeVisible()
+  const [left, right] = await Promise.all([editorial.boundingBox(), interactive.boundingBox()])
+  expect(left.x + left.width).toBeLessThan(right.x)
+  await dialog.getByRole('button', { name: 'Reject all interpretations' }).click()
+  await expect(dialog.getByText('All interpretations rejected')).toBeVisible()
+  await editorial.getByRole('button', { name: 'Select interpretation', exact: true }).click()
+  await expect(editorial.getByRole('button', { name: 'Selected interpretation' })).toHaveAttribute('aria-pressed', 'true')
+  await dialog.getByRole('button', { name: 'Request clarification' }).click()
+  await expect(dialog.getByText('Awaiting client clarification')).toBeVisible()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const [top, bottom] = await Promise.all([editorial.boundingBox(), interactive.boundingBox()])
+  expect(top.y + top.height).toBeLessThan(bottom.y)
+  await dialog.getByRole('textbox', { name: 'Actual client answer' }).fill('Use the existing typography and keep the hero static.')
+  await dialog.getByRole('button', { name: 'Record client answer' }).click()
+  await expect(dialog.getByText('Client answer recorded')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Mark resolved' }).click()
+  await expect(dialog.getByText('Ambiguity resolved')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Review scope change' }).click()
+  const scope = page.getByRole('dialog', { name: 'Scope Time Machine' })
+  await expect(scope.getByText('Approved scope · version 1')).toBeVisible()
+  await expect(scope.getByText(/recorded client answer clarifies/)).toBeVisible()
+  await scope.getByRole('button', { name: 'Approve', exact: true }).click()
+  await expect(scope.getByText('Approved scope · version 2')).toBeVisible()
+  await expect(scope.locator('.scope-requirements')).toContainText('Use the existing typography and keep the hero static.')
+})
+
+test('Definition of Done verifies a deliverable and flags it when approved scope changes', async ({ page, request }) => {
+  const auth = await registerApi(request)
+  await proxyBackend(page)
+  await page.goto('/login')
+  await loginWithForm(page, auth)
+  await page.getByRole('link', { name: 'Start a New Brief', exact: true }).click()
+  await page.getByLabel('Project name').fill('Verification brief')
+  await page.getByRole('textbox', { name: 'Client request', exact: true }).fill('Display 6 projects on the homepage.')
+  await page.getByRole('button', { name: 'Analyse request' }).click()
+  await expect(page.getByRole('heading', { name: 'Verification brief' })).toBeVisible()
+  await page.getByRole('button', { name: 'Accept', exact: true }).click()
+  await expect(page.getByText('Accepted', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Scope Time Machine', exact: true }).click()
+  const scope = page.getByRole('dialog', { name: 'Scope Time Machine' })
+  await scope.getByRole('button', { name: 'Publish approved scope baseline' }).click()
+  await expect(scope.getByText('Approved scope · version 1')).toBeVisible()
+  await scope.getByRole('button', { name: 'Done', exact: true }).click()
+
+  await page.getByRole('navigation', { name: 'Brief sections' }).getByRole('button', { name: /^Deliverables/ }).click()
+  const checks = page.getByRole('region', { name: 'Acceptance criteria', exact: true })
+  await checks.getByRole('button', { name: 'Generate acceptance criteria' }).click()
+  const criterion = checks.getByRole('article').filter({ hasText: 'Homepage project count' })
+  await criterion.getByText('Requirement and source evidence').click()
+  await expect(criterion.locator('blockquote')).toHaveText('Display 6 projects on the homepage.')
+  await criterion.getByRole('button', { name: 'Edit criterion' }).click()
+  await criterion.getByLabel('Criterion title').fill('Verify visible project cards')
+  await criterion.getByLabel('Verification steps').fill('Open the homepage and count the cards in the project gallery.')
+  await criterion.getByRole('button', { name: 'Save criterion' }).click()
+  const edited = checks.getByRole('article').filter({ hasText: 'Verify visible project cards' })
+  await edited.getByRole('button', { name: 'Approve criterion' }).click()
+  await edited.getByRole('button', { name: 'Start verification' }).click()
+  await expect(edited.getByRole('button', { name: 'Submit for review' })).toBeDisabled()
+  await edited.getByLabel('Evidence label').fill('First browser run')
+  await edited.getByLabel('Verification notes').fill('Only five cards were visible.')
+  await edited.getByRole('button', { name: 'Attach evidence' }).click()
+  await edited.getByRole('button', { name: 'Submit for review' }).click()
+  await expect(edited.getByText('Needs Review', { exact: true })).toBeVisible()
+  await edited.getByLabel('Review note (required for failure)').fill('One project card is missing.')
+  await edited.getByRole('button', { name: 'Mark failed' }).click()
+  await expect(edited.getByText('Failed', { exact: true })).toBeVisible()
+  await edited.getByRole('button', { name: 'Restart verification' }).click()
+  await expect(edited.getByRole('button', { name: 'Submit for review' })).toBeDisabled()
+  await edited.getByLabel('Evidence label').fill('Second browser run')
+  await edited.getByLabel('Verification notes').fill('All six cards were visible.')
+  await edited.getByLabel('Evidence link').fill('https://example.test/test-run')
+  await edited.getByRole('button', { name: 'Attach evidence' }).click()
+  await edited.getByRole('button', { name: 'Submit for review' }).click()
+  await edited.getByRole('button', { name: 'Mark passed' }).click()
+  await expect(checks.getByText('1 of 1 current criteria passed')).toBeVisible()
+  await page.reload()
+  await expect(checks.getByText('1 of 1 current criteria passed')).toBeVisible()
+  await edited.getByText(/^Review history/).click()
+  await expect(edited.getByText('One project card is missing.')).toBeVisible()
+  await expect(edited.getByText('Evidence · Second browser run').last()).toBeVisible()
+
+  await page.getByRole('button', { name: 'Scope Time Machine', exact: true }).click()
+  await scope.getByLabel('New client message to compare with approved scope').fill('Replace 6 projects with 8 projects.')
+  await scope.getByRole('button', { name: 'Analyse scope update' }).click()
+  await scope.getByRole('button', { name: 'Approve', exact: true }).click()
+  await expect(scope.getByText('Approved scope · version 2')).toBeVisible()
+  await scope.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(edited.getByText('Re-verification needed')).toBeVisible()
+  await expect(edited.getByText('Passed', { exact: true })).toBeVisible()
+  await checks.getByRole('button', { name: 'Generate acceptance criteria' }).click()
+  const replacement = checks.getByRole('region', { name: 'Current criteria' })
+  await expect(replacement.getByText('Exactly 8 project cards appear.')).toBeVisible()
+  await expect(replacement.getByText('Not Started', { exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(checks.getByRole('progressbar', { name: 'Acceptance verification progress' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('extraction, Scope Time Machine, Misunderstanding Simulator, and Definition of Done show distinct provider errors and preserve user data', async ({ page, request }) => {
+  const auth = await registerApi(request)
+  const headers = { Authorization: 'Bearer ' + auth.token }
+  const created = await request.post('http://127.0.0.1:8018/api/analyse', {
+    headers, data: { project_name: 'Recovery brief', source_text: 'Build a modern homepage.' },
+  })
+  expect(created.ok()).toBeTruthy()
+  const brief = await created.json()
+  expect((await request.patch(`http://127.0.0.1:8018/api/items/${brief.items[0].id}`, {
+    headers, data: { user_status: 'accepted' },
+  })).ok()).toBeTruthy()
+  expect((await request.post(`http://127.0.0.1:8018/api/analyses/${brief.analysis_id}/scope/versions`, {
+    headers,
+  })).status()).toBe(201)
+
+  await proxyBackend(page)
+  await page.goto('/login')
+  await loginWithForm(page, auth)
+
+  // 1. Extraction failure preserves typed draft and shows rate-limit detail.
+  await page.getByRole('link', { name: 'Start a New Brief', exact: true }).click()
+  await page.route('**/contract-test/api/analyse', route => route.fulfill({
+    status: 429,
+    json: { detail: "Gemini's rate limit or quota was reached. Please try again later." },
+  }))
+  await page.getByLabel('Project name').fill('Unsaved intake')
+  await page.getByRole('textbox', { name: 'Client request', exact: true }).fill('Keep this typed brief intact.')
+  await page.getByRole('button', { name: 'Analyse request' }).click()
+  await expect(page.getByRole('alert')).toContainText("Gemini's rate limit or quota was reached. Please try again later.")
+  await expect(page.getByLabel('Project name')).toHaveValue('Unsaved intake')
+  await expect(page.getByRole('textbox', { name: 'Client request', exact: true })).toHaveValue('Keep this typed brief intact.')
+
+  // 2. Scope Time Machine outage preserves typed update and approved scope.
+  await page.goto(`/analyses/${brief.analysis_id}`)
+  await page.route(`**/contract-test/api/analyses/${brief.analysis_id}/scope/submissions`, async route => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({ status: 503, json: { detail: 'Gemini is temporarily unavailable. Please try again later.' } })
+    } else {
+      await route.fallback()
+    }
+  })
+  await page.getByRole('button', { name: 'Scope Time Machine', exact: true }).click()
+  const scope = page.getByRole('dialog', { name: 'Scope Time Machine' })
+  await expect(scope.getByText('Approved scope · version 1')).toBeVisible()
+  const scopeInput = scope.getByLabel('New client message to compare with approved scope')
+  await scopeInput.fill('Preserve this scope update message.')
+  await scope.getByRole('button', { name: 'Analyse scope update' }).click()
+  await expect(scope.getByRole('alert')).toContainText('Gemini is temporarily unavailable. Please try again later.')
+  await expect(scopeInput).toHaveValue('Preserve this scope update message.')
+  await expect(scope.getByText('Approved scope · version 1')).toBeVisible()
+  await scope.getByRole('button', { name: 'Done', exact: true }).click()
+
+  // 3. Misunderstanding Simulator network error surfaces message without losing brief questions.
+  await page.route(`**/contract-test/api/analyses/${brief.analysis_id}/simulations/*/generate`, route => route.fulfill({
+    status: 503,
+    json: { detail: 'A network error prevented reaching Gemini. Please try again.' },
+  }))
+  await page.getByRole('navigation', { name: 'Brief sections' }).getByRole('button', { name: /^Questions/ }).click()
+  await page.getByRole('button', { name: 'Compare interpretations' }).click()
+  const simulator = page.getByRole('dialog', { name: 'Misunderstanding Simulator' })
+  await expect(simulator.getByRole('alert')).toContainText('A network error prevented reaching Gemini. Please try again.')
+  await simulator.getByRole('button', { name: 'Close simulator' }).click()
+
+  // 4. Definition of Done rate-limit error preserves approved scope state.
+  await page.route(`**/contract-test/api/analyses/${brief.analysis_id}/definition-of-done/criteria/generate`, route => route.fulfill({
+    status: 429,
+    json: { detail: "Gemini's rate limit or quota was reached. Please try again later." },
+  }))
+  await page.getByRole('navigation', { name: 'Brief sections' }).getByRole('button', { name: /^Deliverables/ }).click()
+  const checks = page.getByRole('region', { name: 'Acceptance criteria', exact: true })
+  await checks.getByRole('button', { name: 'Generate acceptance criteria' }).click()
+  await expect(checks.getByRole('alert')).toContainText("Gemini's rate limit or quota was reached. Please try again later.")
+  await expect(checks.getByText('0 of 0 current criteria passed')).toBeVisible()
 })

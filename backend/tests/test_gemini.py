@@ -231,23 +231,31 @@ def test_blocked_and_incomplete_provider_responses(client, gemini_http, kind):
     assert client.get("/api/analyses").json() == []
 
 
-@pytest.mark.parametrize(("provider", "expected"), [
-    (401, 502), (429, 503), (500, 502), (503, 503), (504, 504),
-    (httpx2.ConnectError("private upstream detail"), 503),
-    (httpx2.ReadTimeout("private upstream detail"), 504),
+@pytest.mark.parametrize(("provider", "expected", "message", "attempts"), [
+    (401, 502, "could not complete", 1), (429, 429, "rate limit or quota", 1),
+    (500, 503, "temporarily unavailable", 3), (503, 503, "temporarily unavailable", 3),
+    (504, 504, "did not respond in time", 3),
+    (httpx2.ConnectError("private upstream detail"), 503, "network error", 3),
+    (httpx2.ReadTimeout("private upstream detail"), 504, "did not respond in time", 3),
 ])
-def test_provider_errors_are_sanitized_and_do_not_persist(client, gemini_http, provider, expected):
+def test_provider_errors_are_sanitized_and_do_not_persist(
+    client, gemini_http, provider, expected, message, attempts, monkeypatch, caplog,
+):
+    monkeypatch.setattr("app.services.providers.sleep", lambda delay: None)
+    client.app.state.settings.extraction_retries = 2
     if isinstance(provider, int):
-        reply_with(gemini_http, httpx2.Response(provider, json={
+        gemini_http.side_effect = lambda request: httpx2.Response(provider, json={
             "error": {"code": provider, "message": "private upstream detail"},
-        }))
+        })
     else:
         gemini_http.side_effect = provider
     response = submit(client)
     assert response.status_code == expected
     assert set(response.json()) == {"detail"} and isinstance(response.json()["detail"], str)
     assert b"private upstream detail" not in response.content
-    assert gemini_http.call_count == 1
+    assert "private upstream detail" not in caplog.text
+    assert message in response.json()["detail"]
+    assert gemini_http.call_count == attempts
     assert client.get("/api/analyses").json() == []
 
 
@@ -876,3 +884,41 @@ def test_later_explicit_revision_removes_superseded_requirement(client, gemini_h
     for row in data["items"]:
         if row["evidence_quote"]:
             assert source[row["start_offset"]:row["end_offset"]] == row["evidence_quote"]
+
+
+@pytest.mark.parametrize("draft_items", [
+    [item("The budget is ₹60,000 and the launch deadline is March 1, 2027.",
+          "The budget is ₹60,000 and the launch deadline is March 1, 2027.", category="budget")],
+    [item("The budget is ₹60,000 and the launch deadline is March 1, 2027.",
+          "The budget is ₹60,000 and the launch deadline is March 1, 2027.", category="budget"),
+     item("The budget is ₹60,000 and the launch deadline is March 1, 2027.",
+          "The budget is ₹60,000 and the launch deadline is March 1, 2027.", category="deadline")],
+    [item("Budget", "The budget is ₹60,000", category="budget"),
+     item("Deadline", "the launch deadline is March 1, 2027.", category="deadline")],
+])
+def test_independent_budget_and_deadline_constraints_split_into_separate_items(client, gemini_http, draft_items):
+    source = "The budget is ₹60,000 and the launch deadline is March 1, 2027."
+    reply_with(gemini_http, gemini_response(result(items=draft_items)))
+    response = client.post("/api/analyse", json={
+        "project_name": f"Split-{len(draft_items)}-{draft_items[0]['evidence_quote'][:8]}",
+        "source_text": source,
+    })
+    assert response.status_code == 201, response.text
+    items = response.json()["items"]
+    assert [(row["category"], row["description"], row["status"]) for row in items] == [
+        ("budget", "The budget is ₹60,000", "confirmed"),
+        ("deadline", "the launch deadline is March 1, 2027.", "confirmed"),
+    ]
+    for row in items:
+        assert source[row["start_offset"]:row["end_offset"]] == row["evidence_quote"]
+
+
+def test_tentative_discussion_clause_is_not_split_from_budget(client, gemini_http):
+    source = "Our initial budget is around ₹50,000, but we can discuss it."
+    reply_with(gemini_http, gemini_response(result(items=[
+        item(source, source, status="unclear", category="budget"),
+    ])))
+    items = submit(client, source).json()["items"]
+    assert [(row["category"], row["description"], row["status"]) for row in items] == [
+        ("budget", source, "unclear"),
+    ]

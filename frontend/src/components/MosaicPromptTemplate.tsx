@@ -5,6 +5,7 @@ import { Link } from "react-router-dom"
 import { gsap } from "gsap"
 import { ScrollTrigger } from "gsap/ScrollTrigger"
 import BrandLogo from "./BrandLogo"
+import ClarityStoriesSection from "./ClarityStoriesSection"
 
 /*
  * Mosaic Prompt Template: a landing page for an app builder you talk to.
@@ -14,13 +15,9 @@ import BrandLogo from "./BrandLogo"
  * Between sections the sky does not fade, it re-tiles, cell by cell, from
  * the bottom up.
  *
- * The headlines are set in a pixel face drawn in code (every pixel is an
- * SVG square), so nothing is downloaded: the pixels fly in and assemble on
- * load, step aside from the pointer, and scatter glyph by glyph as you
- * scroll away. The composer works: a typing placeholder, platform chips, a
- * model menu, attachments and a send button that morphs the card into a
- * build log and then into a preview of the app it "made". Nothing is
- * generated; `onSubmit` hands you the prompt.
+ * The hero uses the existing pixel face, drawn with SVG squares. The composer
+ * keeps the project details in place and hands the submitted values to the
+ * caller. While the caller is working, the composer shows cancellable progress.
  */
 
 export type MosaicIcon = "spark" | "eye" | "code" | "chat" | "phone" | "rocket" | "window" | "bars" | "game" | "bolt"
@@ -62,7 +59,7 @@ export interface MosaicPromptTemplateProps {
   brand?: string
   /** The hero headline, one entry per line, drawn in the pixel face. */
   headline?: string[]
-  /** Example prompts the placeholder types out, one after another. */
+  /** The first example prompt appears as the placeholder. */
   prompts?: string[]
   platforms?: MosaicPlatform[]
   models?: string[]
@@ -96,12 +93,17 @@ export interface MosaicPromptTemplateProps {
   onOpenLibrary?: () => void
   /** Header and footer link to saved workspaces. */
   onOpenWorkspace?: () => void
+  /** Whether the visitor has an authenticated session. */
+  signedIn?: boolean
+  startLabel?: string
+  /** Account menu slot shown at the top-right when authenticated. */
+  accountSlot?: React.ReactNode
   /** Called when the in-progress analysis is stopped. */
   onStop?: () => void
   /** Called with the prompt when the composer is sent. The build log that follows is a demo. */
-  onSubmit?: (submission: MosaicSubmit) => void
+  onSubmit?: (submission: MosaicSubmit) => void | false
   /** Get Started and the logo. Defaults to scrolling home and focusing the composer. */
-  onGetStarted?: () => void
+  onGetStarted?: (draft: MosaicSubmit) => void
   /** A pricing button. Defaults to scrolling home and focusing the composer. */
   onPlanSelect?: (plan: MosaicPlan, yearly: boolean) => void
   className?: string
@@ -322,11 +324,12 @@ function findScroller(el: HTMLElement): HTMLElement | Window {
 
 function scrollToEl(scroller: HTMLElement | Window, el: HTMLElement, smooth: boolean) {
   const behavior = smooth ? "smooth" : "auto"
+  const offset = parseFloat(getComputedStyle(el).scrollMarginTop) || 0
   if (scroller === window) {
-    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY, behavior })
+    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - offset, behavior })
   } else {
     const s = scroller as HTMLElement
-    s.scrollTo({ top: el.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop, behavior })
+    s.scrollTo({ top: el.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop - offset, behavior })
   }
 }
 
@@ -482,22 +485,6 @@ function PixelIcon({ name, className }: { name: string; className?: string }) {
   )
 }
 
-function BriefMark({ className }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 34 34" aria-hidden="true" focusable="false">
-      <rect width="34" height="34" rx="9" fill="#f4f4f5" />
-      <rect x="8" y="7" width="5" height="20" rx="1" fill="#0b0b0d" />
-      <rect x="11" y="7" width="11" height="5" rx="1" fill="#0b0b0d" />
-      <rect x="11" y="15" width="9" height="4" rx="1" fill="#0b0b0d" />
-      <rect x="11" y="23" width="11" height="4" rx="1" fill="#0b0b0d" />
-      <rect x="20" y="11" width="3" height="4" rx=".6" fill="#0b0b0d" />
-      <rect x="20" y="19" width="3" height="4" rx=".6" fill="#0b0b0d" />
-      <rect x="24" y="24" width="3" height="3" rx=".6" fill="#0b0b0d" />
-    </svg>
-  )
-}
-
-const BUILD_STEPS = ["Reading the client message", "Sorting confirmed from unclear", "Finding missing information", "Drafting smart client questions", "Preparing the project brief"]
 
 /* ------------------------------------------------------------------ */
 /* Template                                                            */
@@ -510,7 +497,7 @@ export default function MosaicPromptTemplate({
   platforms = DEFAULT_PLATFORMS,
   models = DEFAULT_MODELS,
   features = DEFAULT_FEATURES,
-  featuresTitle = "Four clear outputs",
+  featuresTitle = "What your brief captures",
   featuresLede = "Confirmed asks, ambiguous wording, missing details and the questions to send your client, all traced back to their message.",
   plans = DEFAULT_PLANS,
   pricingTitle = "Message to brief",
@@ -528,6 +515,9 @@ export default function MosaicPromptTemplate({
   onPromptChange,
   onOpenLibrary,
   onOpenWorkspace,
+  signedIn = false,
+  startLabel = "Start a brief",
+  accountSlot,
   onStop,
   onSubmit,
   onGetStarted,
@@ -555,9 +545,9 @@ export default function MosaicPromptTemplate({
   const priceRefs = React.useRef([] as (HTMLSpanElement | null)[])
   const scrollerRef = React.useRef(null as HTMLElement | Window | null)
   const sheetRef = React.useRef(null as HTMLDivElement | null)
+  const burgerRef = React.useRef<HTMLButtonElement>(null)
   const mixRef = React.useRef({ a: 0, b: 0, ptr: [0.5, 0.5], ptrOn: 0, dirty: true })
   const prevHeight = React.useRef(0)
-  const buildTl = React.useRef(null as gsap.core.Timeline | null)
 
   const [projectName, setProjectName] = React.useState("")
   const [prompt, setPrompt] = React.useState("")
@@ -567,10 +557,7 @@ export default function MosaicPromptTemplate({
   const [menuOpen, setMenuOpen] = React.useState(false)
   const [files, setFiles] = React.useState([] as string[])
   const [phase, setPhase] = React.useState("idle" as "idle" | "building" | "done")
-  const [step, setStep] = React.useState(0)
   const [built, setBuilt] = React.useState({ name: "", platform: "", prompt: "" })
-  const [typed, setTyped] = React.useState("")
-  const [focused, setFocused] = React.useState(false)
   const [nudge, setNudge] = React.useState(false)
   const yearly = false
   const [active, setActive] = React.useState("home" as "home" | "features" | "pricing")
@@ -586,6 +573,7 @@ export default function MosaicPromptTemplate({
       setSheet(false)
       const el = where === "home" ? rootRef.current : where === "features" ? featuresRef.current : pricingRef.current
       if (!el) return
+      setActive(where)
       scrollToEl(scrollerRef.current || window, el, !reduced)
       if (focus) window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), reduced ? 0 : 650)
     },
@@ -593,7 +581,10 @@ export default function MosaicPromptTemplate({
   )
 
   const getStarted = () => {
-    if (onGetStarted) return onGetStarted()
+    setSheet(false)
+    if (onGetStarted) return onGetStarted({
+      prompt, projectName, platform: platforms[platform]?.label || "", model: models[model] || "", files,
+    })
     go("home", true)
   }
 
@@ -639,15 +630,14 @@ export default function MosaicPromptTemplate({
       return
     }
     setLocalError("")
-    onSubmit?.({ prompt: prompt.trim() ? prompt : text, projectName: name, platform: platforms[platform]?.label || "", model: models[model] || "", files })
+    if (onSubmit?.({ prompt, projectName: name, platform: platforms[platform]?.label || "", model: models[model] || "", files }) === false) return
     if (cardRef.current) prevHeight.current = cardRef.current.offsetHeight
     setBuilt({ name, platform: platforms[platform]?.label || "Project", prompt: text })
-    setStep(0)
     setPhase("building")
   }
 
   const reset = (keep: boolean) => {
-    buildTl.current?.kill()
+
     if (cardRef.current) prevHeight.current = cardRef.current.offsetHeight
     if (!keep) {
       setProjectName("")
@@ -659,29 +649,19 @@ export default function MosaicPromptTemplate({
     window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 30)
   }
 
-  // the build log: one step at a time, then the preview
+  // Leave the real request in its pending state until it resolves or is stopped.
   React.useEffect(() => {
-    if (phase !== "building") return
-    const tl = gsap.timeline()
-    BUILD_STEPS.forEach((_, i) => tl.call(() => setStep(i + 1), undefined, (i + 1) * (reduced ? 0.35 : 0.72)))
-    tl.call(
-      () => {
-        if (pending) return
-        if (cardRef.current) prevHeight.current = cardRef.current.offsetHeight
-        setPhase("done")
-      },
-      undefined,
-      "+=0.45",
-    )
-    buildTl.current = tl
-    return () => {
-      tl.kill()
-    }
+    if (phase !== "building" || pending) return
+    const id = window.setTimeout(() => {
+      if (cardRef.current) prevHeight.current = cardRef.current.offsetHeight
+      setPhase("done")
+    }, reduced ? 0 : 250)
+    return () => window.clearTimeout(id)
   }, [phase, reduced, pending])
 
   React.useEffect(() => {
     if (!error) return
-    buildTl.current?.kill()
+
     setPhase("idle")
   }, [error])
 
@@ -701,43 +681,7 @@ export default function MosaicPromptTemplate({
     }
   }, [phase, reduced])
 
-  // the placeholder types the example prompts out
-  React.useEffect(() => {
-    if (!prompts.length) return
-    if (reduced) {
-      setTyped(prompts[0])
-      return
-    }
-    let i = 0
-    let n = 0
-    let back = false
-    let id = 0
-    const tick = () => {
-      const full = prompts[i % prompts.length]
-      if (!back) {
-        n++
-        setTyped(full.slice(0, n))
-        if (n >= full.length) {
-          back = true
-          id = window.setTimeout(tick, 2200)
-          return
-        }
-        id = window.setTimeout(tick, 26 + Math.random() * 40)
-      } else {
-        n = Math.max(0, n - 3)
-        setTyped(full.slice(0, n))
-        if (n === 0) {
-          back = false
-          i++
-          id = window.setTimeout(tick, 380)
-          return
-        }
-        id = window.setTimeout(tick, 14)
-      }
-    }
-    id = window.setTimeout(tick, 900)
-    return () => window.clearTimeout(id)
-  }, [prompts, reduced])
+
 
   // model menu closes on outside press and Escape
   React.useEffect(() => {
@@ -785,7 +729,7 @@ export default function MosaicPromptTemplate({
     const r = el.getBoundingClientRect()
     const x = (e.clientX - r.left) / r.width - 0.5
     const y = (e.clientY - r.top) / r.height - 0.5
-    gsap.to(el, { rotateY: x * 7, rotateX: -y * 7, transformPerspective: 900, duration: 0.5, ease: "power3.out", overwrite: "auto" })
+    gsap.to(el, { rotateY: x * 5, rotateX: -y * 5, transformPerspective: 900, duration: 0.5, ease: "power3.out", overwrite: "auto" })
   }
   const untilt = (e: React.PointerEvent<HTMLElement>) => {
     gsap.to(e.currentTarget, { rotateY: 0, rotateX: 0, duration: 0.7, ease: "elastic.out(1,0.6)", overwrite: "auto" })
@@ -795,8 +739,24 @@ export default function MosaicPromptTemplate({
   React.useEffect(() => {
     const el = sheetRef.current
     if (!el) return
-    if (sheet) el.removeAttribute("inert")
-    else el.setAttribute("inert", "")
+    el.inert = !sheet
+    if (!sheet) return
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node
+      if (!el.contains(target) && !burgerRef.current?.contains(target)) setSheet(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSheet(false)
+        burgerRef.current?.focus()
+      }
+    }
+    document.addEventListener("pointerdown", onPointer)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("pointerdown", onPointer)
+      document.removeEventListener("keydown", onKey)
+    }
   }, [sheet])
 
   /* ---------- the sky ---------- */
@@ -941,7 +901,7 @@ export default function MosaicPromptTemplate({
     const R = reduced
     const state = mixRef.current
 
-    const ctx = gsap.context((self) => {
+    const ctx = gsap.context(() => {
       const q = gsap.utils.selector(root)
 
       // the sky re-tiles into the next section's shader as it arrives
@@ -992,187 +952,38 @@ export default function MosaicPromptTemplate({
       mark("features", featuresEl)
       mark("pricing", pricingEl)
 
-      const heroPx = q(".mpt-hero .mpt-px") as Element[]
-      const heroGlyphs = q(".mpt-hero .mpt-glyph") as Element[]
-
       if (!R) {
-        // intro: the pixels fly in from everywhere and assemble the headline
-        const intro = gsap.timeline({ defaults: { ease: "expo.out" } })
-        intro
-          .fromTo(
-            heroPx,
-            {
-              x: () => gsap.utils.random(-40, 40),
-              y: () => gsap.utils.random(-26, 26),
-              scale: () => gsap.utils.random(0, 2.4),
-              opacity: 0,
-              transformOrigin: "50% 50%",
-            },
-            { x: 0, y: 0, scale: 1, opacity: 1, duration: 1.5, stagger: { amount: 0.75, from: "random" } },
-          )
-          .fromTo(
-            q(".mpt-composer"),
-            { y: 40, opacity: 0, scale: 0.96, filter: "blur(10px)" },
-            { y: 0, opacity: 1, scale: 1, filter: "blur(0px)", duration: 1.1, clearProps: "filter,transform" },
-            0.55,
-          )
-          .fromTo(q(".mpt-hint, .mpt-cue .mpt-picon"), { opacity: 0 }, { opacity: 1, duration: 0.9, stagger: 0.12 }, 1.0)
-          .fromTo(q(".mpt-brand, .mpt-bar > .mpt-cta, .mpt-burger"), { opacity: 0, y: -14 }, { opacity: 1, y: 0, duration: 0.8, stagger: 0.06, clearProps: "transform" }, 0.2)
-          .fromTo(q(".mpt-links"), { opacity: 0 }, { opacity: 1, duration: 0.8 }, 0.3)
-
-        // leaving the hero: glyphs scatter upward one by one, the composer sinks back
-        const out = gsap.timeline({
-          scrollTrigger: { trigger: hero, scroller, start: "top top", end: "bottom top", scrub: 0.8 },
+        const heroPx = q(".mpt-hero .mpt-px") as Element[]
+        // Keep the page readable from its first paint, then settle the pixel headline.
+        gsap.fromTo(q(".mpt-h1 .mpt-glyph"), { y: 5, opacity: 0.82 }, {
+          y: 0, opacity: 1, duration: 0.28, stagger: { amount: 0.12 },
+          ease: "power2.out", clearProps: "transform,opacity",
         })
-        out
-          .to(heroGlyphs, {
-            y: () => gsap.utils.random(-14, -4),
-            x: () => gsap.utils.random(-3, 3),
-            rotation: () => gsap.utils.random(-30, 30),
-            opacity: 0,
-            transformOrigin: "50% 50%",
-            stagger: { amount: 0.5, from: "random" },
-            ease: "power2.in",
+        const reveal = (targets: Element[], trigger: Element) => {
+          if (!targets.length) return
+          gsap.fromTo(targets, { y: 8, opacity: 0.82 }, {
+            y: 0, opacity: 1, duration: 0.3, stagger: 0.045, ease: "power2.out",
+            clearProps: "transform,opacity",
+            scrollTrigger: { trigger, scroller, start: "top 90%", once: true },
           })
-          .to(q(".mpt-composer-wrap"), { y: -80, scale: 0.92, opacity: 0, ease: "power2.in" }, 0.15)
-          .to(q(".mpt-cue"), { opacity: 0, y: 20 }, 0)
+        }
+        reveal(q(".mpt-feature") as Element[], featuresEl)
+        for (const example of q(".mpt-story-card")) {
+          reveal(Array.from(example.children), example)
+        }
+        reveal(q(".mpt-plan") as Element[], pricingEl)
 
-        // a few pixels catch the accent now and then
+        // Subtle ice shimmer across random headline pixels.
         const shimmer = () => {
-          const lit = gsap.utils.shuffle(heroPx.slice()).slice(0, 7)
+          if (!heroPx.length) return
+          const lit = gsap.utils.shuffle(heroPx.slice()).slice(0, 6)
           lit.forEach((el, i) => {
             gsap.delayedCall(i * 0.09, () => el.classList.add("is-lit"))
             gsap.delayedCall(0.9 + i * 0.09, () => el.classList.remove("is-lit"))
           })
-          gsap.delayedCall(gsap.utils.random(1.8, 3.2), shimmer)
+          gsap.delayedCall(gsap.utils.random(2.0, 3.4), shimmer)
         }
-        gsap.delayedCall(2.4, shimmer)
-
-        // section headings assemble from their pixels when reached
-        ;(q(".mpt-sec-title") as Element[]).forEach((svg) => {
-          gsap.fromTo(svg.querySelectorAll(".mpt-px"), {
-            x: () => gsap.utils.random(-14, 14),
-            y: () => gsap.utils.random(-10, 10),
-            opacity: 0,
-            scale: 0,
-            transformOrigin: "50% 50%",
-          }, {
-            x: 0,
-            y: 0,
-            opacity: 1,
-            scale: 1,
-            duration: 1.1,
-            ease: "expo.out",
-            stagger: { amount: 0.5, from: "random" },
-            scrollTrigger: { trigger: svg, scroller, start: "top 85%", toggleActions: "play none none reverse" },
-          })
-        })
-        const lift = (targets: Element[], trigger: Element) =>
-          gsap.fromTo(
-            targets,
-            { y: 18, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.8, stagger: 0.08, ease: "power3.out", scrollTrigger: { trigger, scroller, start: "top 75%", toggleActions: "play none none reverse" } },
-          )
-        lift(q(".mpt-features .mpt-kicker, .mpt-features .mpt-lede") as Element[], featuresEl)
-        lift(q(".mpt-pricing .mpt-kicker, .mpt-pricing .mpt-lede, .mpt-pricing .mpt-cycle") as Element[], pricingEl)
-
-        // features drop into place, staggered, like tiles falling into a grid
-        gsap.fromTo(q(".mpt-feature"), {
-          y: -70,
-          rotateX: 24,
-          transformPerspective: 900,
-          transformOrigin: "50% 0%",
-          opacity: 0,
-        }, {
-          y: 0,
-          rotateX: 0,
-          opacity: 1,
-          duration: 1,
-          ease: "back.out(1.4)",
-          stagger: { each: 0.09, grid: "auto", from: "start" },
-          clearProps: "transform",
-          scrollTrigger: { trigger: q(".mpt-features-grid")[0], scroller, start: "top 82%", toggleActions: "play none none reverse" },
-        })
-
-        // plans rise and unfold, the featured one last and largest
-        gsap.fromTo(q(".mpt-plan"), { y: 90, scale: 0.9, opacity: 0 }, {
-          y: 0,
-          scale: 1,
-          opacity: 1,
-          duration: 1.1,
-          ease: "expo.out",
-          stagger: (i: number, el: Element) => ((el as HTMLElement).dataset.featured ? 0.28 : i * 0.08),
-          clearProps: "transform",
-          scrollTrigger: { trigger: q(".mpt-plans")[0], scroller, start: "top 82%", toggleActions: "play none none reverse" },
-        })
-
-        // the footer wordmark gathers its pixels as you reach the end
-        const foot = q(".mpt-foot-mark .mpt-px") as Element[]
-        if (foot.length) {
-          gsap.fromTo(
-            foot,
-            { x: () => gsap.utils.random(-30, 30), y: () => gsap.utils.random(-6, 30), opacity: 0, scale: 0.2, transformOrigin: "50% 50%" },
-            {
-              x: 0,
-              y: 0,
-              opacity: 1,
-              scale: 1,
-              ease: "none",
-              stagger: { amount: 0.6, from: "random" },
-              scrollTrigger: { trigger: q(".mpt-foot")[0], scroller, start: "top bottom", end: "bottom bottom", scrub: 0.6 },
-            },
-          )
-        }
-
-        // the headline's pixels step aside from the pointer
-        const svgs = q(".mpt-h1 .mpt-ptext") as unknown as SVGSVGElement[]
-        const pts = svgs.map((svg) =>
-          (Array.from(svg.querySelectorAll(".mpt-px")) as SVGRectElement[]).map((el) => ({ el, x: +(el.dataset.x || 0), y: +(el.dataset.y || 0), off: false })),
-        )
-        let pending = 0
-        let last = { x: -1e4, y: -1e4 }
-        const RADIUS = 3.4
-        const repel = () => {
-          pending = 0
-          svgs.forEach((svg, si) => {
-            const r = svg.getBoundingClientRect()
-            const unit = r.width / (svg.viewBox.baseVal.width || 1)
-            const ux = (last.x - r.left) / unit - 0.5
-            const uy = (last.y - r.top) / unit - 0.5
-            pts[si].forEach((p) => {
-              const dx = p.x + 0.44 - ux
-              const dy = p.y + 0.44 - uy
-              const d = Math.hypot(dx, dy)
-              if (d < RADIUS) {
-                const push = (1 - d / RADIUS) * 1.5
-                const nx = d ? dx / d : 0
-                const ny = d ? dy / d : -1
-                p.off = true
-                gsap.to(p.el, { attr: { x: p.x + nx * push, y: p.y + ny * push }, duration: 0.35, ease: "power3.out", overwrite: "auto" })
-              } else if (p.off) {
-                p.off = false
-                gsap.to(p.el, { attr: { x: p.x, y: p.y }, duration: 0.9, ease: "elastic.out(1,0.45)", overwrite: "auto" })
-              }
-            })
-          })
-        }
-        const onMove = (e: PointerEvent) => {
-          if (e.pointerType !== "mouse") return
-          last = { x: e.clientX, y: e.clientY }
-          if (!pending) pending = requestAnimationFrame(repel)
-        }
-        const onLeave = () => {
-          last = { x: -1e4, y: -1e4 }
-          if (!pending) pending = requestAnimationFrame(repel)
-        }
-        const h1 = q(".mpt-h1")[0] as HTMLElement | undefined
-        h1?.addEventListener("pointermove", onMove)
-        h1?.addEventListener("pointerleave", onLeave)
-        self.add(() => () => {
-          cancelAnimationFrame(pending)
-          h1?.removeEventListener("pointermove", onMove)
-          h1?.removeEventListener("pointerleave", onLeave)
-        })
+        gsap.delayedCall(1.6, shimmer)
       }
     }, root)
 
@@ -1262,22 +1073,20 @@ export default function MosaicPromptTemplate({
       </button>
       {onOpenLibrary && (
         <button type="button" className="mpt-link" onClick={() => { setSheet(false); onOpenLibrary() }}>
-          Brief library
+          Brief Library
         </button>
       )}
-      {onOpenWorkspace && (
-        <button type="button" className="mpt-link" onClick={() => { setSheet(false); onOpenWorkspace() }}>
-          Workspace
-        </button>
+      {!signedIn && (
+        <Link className="mpt-link" to="/login" onClick={() => setSheet(false)}>Sign in</Link>
       )}
     </>
   )
 
-  const empty = !prompt
-  const ids = { h1: uid + "-h1", input: uid + "-input", project: uid + "-project", intake: uid + "-intake", menu: uid + "-menu", feat: uid + "-feat", price: uid + "-price", sheet: uid + "-sheet" }
+  const ids = { h1: uid + "-h1", input: uid + "-input", project: uid + "-project", intake: uid + "-intake", menu: uid + "-menu", feat: uid + "-feat", clarity: uid + "-clarity", price: uid + "-price", sheet: uid + "-sheet" }
 
   return (
     <div ref={rootRef} className={"mpt-root" + (className ? " " + className : "")} style={rootStyle} data-motion={reduced ? "reduced" : "full"}>
+      <a className="skip-link" href="#landing-content">Skip to content</a>
       <style>{MPT_CSS}</style>
 
       <div ref={skyRef} className="mpt-sky" aria-hidden="true">
@@ -1286,41 +1095,45 @@ export default function MosaicPromptTemplate({
 
       <header ref={headerRef} className="mpt-header">
         <div className="mpt-bar">
-          <button type="button" className="mpt-brand" onClick={getStarted} aria-label={brand + ", home"}>
+          <button type="button" className="mpt-brand" onClick={() => { setSheet(false); go("home") }} aria-label={brand + ", home"}>
             <BrandLogo className="mpt-brand-logo" />
           </button>
           <nav className="mpt-links" ref={linksRef} aria-label="Sections">
             <span ref={pillRef} className="mpt-pill" aria-hidden="true" />
             {navLinks}
           </nav>
-          <button type="button" className="mpt-cta" onClick={getStarted}>
-            <span>Start a brief</span>
-          </button>
-          <button
-            type="button"
-            className="mpt-burger"
-            aria-expanded={sheet}
-            aria-controls={ids.sheet}
-            aria-label={sheet ? "Close menu" : "Open menu"}
-            onClick={() => setSheet((s) => !s)}
-          >
-            <span />
-            <span />
-          </button>
+          <div className="mpt-bar-actions" data-signed-in={signedIn}>
+            <button type="button" className="mpt-cta" onClick={getStarted}>
+              <span>{startLabel}</span>
+            </button>
+            {accountSlot}
+            <button
+              ref={burgerRef}
+              type="button"
+              className="mpt-burger"
+              aria-expanded={sheet}
+              aria-controls={ids.sheet}
+              aria-label={sheet ? "Close menu" : "Open menu"}
+              onClick={() => setSheet((s) => !s)}
+            >
+              <span />
+              <span />
+            </button>
+          </div>
         </div>
         <div ref={sheetRef} id={ids.sheet} className="mpt-sheet" data-open={sheet ? "true" : "false"}>
           <div className="mpt-sheet-inner">
             <div className="mpt-sheet-panel">
               {navLinks}
               <button type="button" className="mpt-cta mpt-cta-wide" onClick={getStarted}>
-                <span>Start a brief</span>
+                <span>{startLabel}</span>
               </button>
             </div>
           </div>
         </div>
       </header>
 
-      <main>
+      <main id="landing-content" tabIndex={-1}>
         <section ref={heroRef} className="mpt-hero" aria-labelledby={ids.h1}>
           <h1 id={ids.h1} className="mpt-h1">
             <span className="mpt-sr">{headline.join(". ")}</span>
@@ -1329,8 +1142,11 @@ export default function MosaicPromptTemplate({
             ))}
           </h1>
 
+          <p className="mpt-hero-description">Turn client messages into requirements, questions, and a brief your team can review.</p>
           <div className="mpt-composer-wrap">
-            <h2 id={ids.intake} className="mpt-kicker mpt-intake-kicker"><i aria-hidden="true" />New analysis</h2>
+            <h2 id={ids.intake} className="mpt-kicker mpt-intake-kicker">
+              <i aria-hidden="true" /> New analysis
+            </h2>
             <form
               ref={cardRef}
               className="mpt-composer"
@@ -1350,6 +1166,7 @@ export default function MosaicPromptTemplate({
                       id={ids.project}
                       className="mpt-project-input"
                       placeholder="e.g. Studio website redesign"
+                      maxLength={200}
                       value={projectName}
                       onChange={(e) => changeProjectName(e.target.value)}
                       disabled={phase !== "idle"}
@@ -1364,20 +1181,16 @@ export default function MosaicPromptTemplate({
                       id={ids.input}
                       className="mpt-input"
                       rows={3}
+                      placeholder={prompts[0] || "Paste your client message, email, or project notes..."}
                       value={prompt}
                       onChange={(e) => changePrompt(e.target.value)}
-                      onFocus={() => setFocused(true)}
-                      onBlur={() => setFocused(false)}
+
+
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e)
                       }}
                     />
-                    {empty && (
-                      <span className="mpt-ph" aria-hidden="true">
-                        {focused ? "Paste your client message, email, or project notes..." : typed}
-                        {!focused && <i className="mpt-caret" />}
-                      </span>
-                    )}
+
                   </div>
                   {files.length > 0 && (
                     <ul className="mpt-files mpt-enter" aria-label="Attached files">
@@ -1409,6 +1222,7 @@ export default function MosaicPromptTemplate({
                       ))}
                     </div>
                     <div className="mpt-right">
+                      <div className="mpt-toolbar-options">
                       {example && (
                         <button type="button" className="mpt-load" onClick={loadExample} disabled={phase !== "idle"}>
                           Load example
@@ -1452,6 +1266,8 @@ export default function MosaicPromptTemplate({
                           </div>
                         )}
                       </div>
+                      </div>
+                      <div className="mpt-toolbar-submit">
                       <button type="button" className="mpt-attach" aria-label="Attach a reference file" onClick={() => fileRef.current?.click()}>
                         <svg viewBox="0 0 20 20" aria-hidden="true">
                           <path
@@ -1481,11 +1297,12 @@ export default function MosaicPromptTemplate({
                         type="submit"
                         className="mpt-send"
                         aria-label={phase === "building" ? "Opening brief…" : submitLabel ? submitLabel(prompt) : "Analyse request"}
-                        data-ready={empty ? "false" : "true"}
                         disabled={phase === "building"}
                       >
+                        <span>{submitLabel ? submitLabel(prompt) : "Analyse request"}</span>
                         <PixelIcon name="arrow" />
                       </button>
+                      </div>
                     </div>
                   </div>
                 </>
@@ -1495,25 +1312,10 @@ export default function MosaicPromptTemplate({
                 <div className="mpt-build" role="status" aria-live="polite">
                   <div className="mpt-build-head mpt-enter">
                     <span className="mpt-build-title">Analysing {built.name}</span>
-                    <span className="mpt-build-pct">{Math.round((step / BUILD_STEPS.length) * 100)}%</span>
                   </div>
-                  <div className="mpt-progress mpt-enter" aria-hidden="true">
-                    <span style={{ transform: "scaleX(" + step / BUILD_STEPS.length + ")" }} />
-                  </div>
-                  <ol className="mpt-steps">
-                    {BUILD_STEPS.map((s, i) => (
-                      <li key={s} className="mpt-step mpt-enter" data-state={i < step ? "done" : i === step ? "active" : "todo"}>
-                        <span className="mpt-step-mark" aria-hidden="true">
-                          {i < step ? <PixelIcon name="check" /> : <i />}
-                        </span>
-                        <span>{s}</span>
-                      </li>
-                    ))}
-                  </ol>
+                  <progress className="mpt-progress mpt-enter" aria-label="Analysing client message" />
+                  <p className="mpt-lede">We&rsquo;ll open the brief when the analysis is ready.</p>
                   <div className="mpt-build-foot mpt-enter">
-                    <button type="button" className="mpt-ghost" disabled aria-label="Opening brief…">
-                      Opening brief…
-                    </button>
                     <button type="button" className="mpt-ghost" onClick={() => { onStop?.(); reset(true) }}>
                       Stop
                     </button>
@@ -1580,7 +1382,7 @@ export default function MosaicPromptTemplate({
           <div className="mpt-inner">
             <div className="mpt-sec-head">
               <span className="mpt-kicker">
-                <i /> Outputs
+                <i aria-hidden="true" /> Outputs
               </span>
               <h2 id={ids.feat} className="mpt-h2">
                 <span className="mpt-sr">{featuresTitle}</span>
@@ -1605,20 +1407,26 @@ export default function MosaicPromptTemplate({
           </div>
         </section>
 
+        <ClarityStoriesSection
+          titleId={ids.clarity}
+          heading={<PixelText text="From confusion to clarity" className="mpt-sec-title" />}
+          onPointerMove={tilt}
+          onPointerLeave={untilt}
+        />
+
         <section ref={pricingRef} className="mpt-section mpt-pricing" aria-labelledby={ids.price}>
           <div className="mpt-inner">
             <div className="mpt-sec-head">
               <span className="mpt-kicker">
-                <i /> Workflow
+                <i aria-hidden="true" /> Workflow
               </span>
               <h2 id={ids.price} className="mpt-h2">
                 <span className="mpt-sr">{pricingTitle}</span>
                 <PixelText text={pricingTitle} className="mpt-sec-title" />
               </h2>
               <p className="mpt-lede">{pricingLede}</p>
-
             </div>
-            <ul className="mpt-plans">
+            <ol className="mpt-plans">
               {plans.map((p, i) => (
                 <li
                   key={p.name}
@@ -1649,22 +1457,19 @@ export default function MosaicPromptTemplate({
                   </ul>
                 </li>
               ))}
-            </ul>
+            </ol>
           </div>
         </section>
       </main>
 
       <footer className="mpt-foot">
         <div className="mpt-inner">
-          <div className="mpt-foot-mark" aria-hidden="true">
-            <BrandLogo className="mpt-foot-logo" size={38} />
-          </div>
           <div className="mpt-foot-row">
             <span className="mpt-foot-brand">
-              <BriefMark className="mpt-mark-sm" />
+              <BrandLogo className="mpt-foot-logo" />
               {footerNote}
             </span>
-            <span className="mpt-foot-links">
+            <nav className="mpt-foot-links" aria-label="Footer navigation">
               <button type="button" onClick={() => go("features")}>
                 Outputs
               </button>
@@ -1673,8 +1478,11 @@ export default function MosaicPromptTemplate({
               </button>
               {onOpenLibrary && (
                 <button type="button" onClick={onOpenLibrary}>
-                  Brief library
+                  Brief Library
                 </button>
+              )}
+              {!signedIn && (
+                <Link to="/login" className="mpt-foot-link">Sign in</Link>
               )}
               {onOpenWorkspace && (
                 <button type="button" onClick={onOpenWorkspace}>
@@ -1689,7 +1497,7 @@ export default function MosaicPromptTemplate({
               <button type="button" onClick={() => go("home", true)}>
                 Back to top
               </button>
-            </span>
+            </nav>
           </div>
         </div>
       </footer>
@@ -1702,7 +1510,7 @@ export default function MosaicPromptTemplate({
 /* ------------------------------------------------------------------ */
 
 const MPT_CSS = `
-.mpt-root{--mpt-bg:#050506;--mpt-fg:#f5f5f6;--mpt-mute:#a3a3ab;--mpt-dim:#77777f;--mpt-line:rgba(214,228,255,.13);--mpt-glass:rgba(32,32,36,.62);--mpt-pxs:clamp(3.4px,min(.62vw + 1.6px,1.05svh + .9px),8.2px);position:relative;isolation:isolate;min-height:var(--mpt-h);background:var(--mpt-bg);color:var(--mpt-fg);overflow-x:clip;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-align:left;line-height:1.5}
+.mpt-root{--mpt-bg:#050506;--mpt-fg:#f5f5f6;--mpt-mute:#a3a3ab;--mpt-dim:#77777f;--mpt-line:rgba(214,228,255,.13);--mpt-glass:rgba(32,32,36,.62);--mpt-pxs:clamp(3.4px,min(.62vw + 1.6px,1.05svh + .9px),8.2px);position:relative;isolation:isolate;min-height:var(--mpt-h);background:var(--mpt-bg);color:var(--mpt-fg);overflow-x:clip;font-family:var(--font-sans);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-align:left;line-height:1.5}
 .mpt-root :where(svg,canvas,img){display:block;max-width:none}
 .mpt-root :where(button){font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .mpt-root :where(h1,h2,h3,p,ul,ol,li,figure){margin:0;padding:0}
@@ -1717,19 +1525,20 @@ const MPT_CSS = `
 
 .mpt-header{position:sticky;top:0;z-index:30;height:0}
 .mpt-bar{position:relative;display:flex;align-items:center;justify-content:space-between;gap:16px;height:72px;padding:0 clamp(18px,4.6vw,64px);transition:background-color .4s ease,box-shadow .4s ease,backdrop-filter .4s ease}
-.mpt-header.is-scrolled .mpt-bar{background:rgba(8,8,10,.52);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);box-shadow:0 1px 0 var(--mpt-line)}
+.mpt-header.is-scrolled .mpt-bar{background:rgba(8,8,10,.56);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);box-shadow:0 1px 0 var(--mpt-line)}
 .mpt-brand{display:inline-flex;align-items:center;gap:11px;font-size:18px;font-weight:600;letter-spacing:-.015em}
-.mpt-brand-logo{flex:none;width:clamp(170px,18vw,208px)}
+.mpt-brand-logo{flex:none;width:clamp(164px,16vw,202px)}
 .mpt-brand-logo .brand-logo-image{width:100%}
-.mpt-foot-logo{justify-content:center;margin:0 auto;width:min(100%,820px)}
+.mpt-foot-logo{width:146px;flex:none}
 .mpt-foot-logo .brand-logo-image{width:100%}
 .mpt-mark{width:32px;height:32px;transition:transform .5s cubic-bezier(.16,1,.3,1)}
 .mpt-brand:hover .mpt-mark{transform:rotate(-8deg) scale(1.06)}
 .mpt-links{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;gap:6px;padding:4px;border-radius:14px}
+.mpt-bar-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex:none;margin-left:auto}
 .mpt-pill{position:absolute;left:0;top:4px;height:calc(100% - 8px);border-radius:10px;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);transition:transform .55s cubic-bezier(.16,1,.3,1),width .55s cubic-bezier(.16,1,.3,1),opacity .3s ease;pointer-events:none}
-.mpt-link{position:relative;padding:8px 16px;font-size:16px;color:rgba(245,245,246,.86);border-radius:10px;transition:color .2s}
+.mpt-link{position:relative;padding:8px 16px;font-size:15.5px;color:rgba(245,245,246,.86);border-radius:10px;transition:color .2s}
 .mpt-link:hover,.mpt-link[aria-current="true"]{color:#fff}
-.mpt-cta{display:grid;place-items:center;height:42px;padding:0 20px;border-radius:12px;font-size:15px;font-weight:550;letter-spacing:-.01em;background:linear-gradient(180deg,#3d3d41,#1c1c20);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 0 0 1px rgba(255,255,255,.06),0 6px 18px rgba(0,0,0,.35);transition:filter .2s,transform .2s}
+.mpt-cta{display:grid;place-items:center;height:40px;padding:0 18px;border-radius:12px;font-size:14.5px;font-weight:560;letter-spacing:-.01em;background:linear-gradient(180deg,#3d3d41,#1c1c20);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 0 0 1px rgba(255,255,255,.08),0 6px 18px rgba(0,0,0,.35);transition:filter .2s,transform .2s}
 .mpt-cta:hover{filter:brightness(1.18)}
 .mpt-cta:active{transform:translateY(1px)}
 .mpt-burger{display:none;width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);place-items:center;align-content:center;gap:5px}
@@ -1738,24 +1547,24 @@ const MPT_CSS = `
 .mpt-burger[aria-expanded="true"] span:last-child{transform:translateY(-3.3px) rotate(-45deg)}
 .mpt-sheet{display:none}
 
-.mpt-hero{position:relative;z-index:1;container-type:inline-size;min-height:max(var(--mpt-h),600px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(30px,6.2svh,56px);padding:96px clamp(16px,4vw,40px) 88px}
-.mpt-h1{display:flex;flex-direction:column;align-items:center;gap:calc(var(--mpt-pxs) * 2.1);color:#fff;filter:drop-shadow(0 4px 22px rgba(0,0,0,.55));cursor:default}
+.mpt-hero{position:relative;z-index:1;container-type:inline-size;min-height:max(var(--mpt-h),640px);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:clamp(20px,3.6svh,34px);padding:88px clamp(16px,4vw,40px) 48px}
+.mpt-h1{display:flex;flex-direction:column;align-items:center;gap:calc(var(--mpt-pxs) * 2);color:#fff;filter:drop-shadow(0 4px 22px rgba(0,0,0,.55));cursor:default}
 .mpt-ptext{height:auto;overflow:visible;fill:currentColor}
-.mpt-h1 .mpt-ptext{width:min(calc(var(--mpt-pxs) * var(--w)),calc(min(100cqi - 32px,1100px) * var(--w) / var(--wmax)))}
+.mpt-h1 .mpt-ptext{width:min(calc(var(--mpt-pxs) * var(--w)),calc(min(100cqi - 32px,1060px) * var(--w) / var(--wmax)))}
 .mpt-px{transition:fill .7s ease}
 .mpt-px.is-lit{fill:var(--mpt-a2);transition:fill .25s ease}
 
-.mpt-composer-wrap{width:min(720px,100%);display:flex;flex-direction:column;align-items:center;gap:14px}
-.mpt-composer{--mx:50%;--my:0%;position:relative;width:100%;border-radius:26px;padding:22px 18px 16px 24px;background:var(--mpt-glass);backdrop-filter:blur(26px) saturate(150%);-webkit-backdrop-filter:blur(26px) saturate(150%);box-shadow:inset 0 0 0 1px var(--mpt-line),inset 0 1px 0 rgba(255,255,255,.08),0 24px 70px rgba(0,0,0,.5);transition:box-shadow .35s ease}
-.mpt-composer:focus-within{box-shadow:inset 0 0 0 1px rgba(214,228,255,.24),inset 0 1px 0 rgba(255,255,255,.1),0 0 0 6px rgba(255,255,255,.035),0 24px 70px rgba(0,0,0,.55)}
+.mpt-hero-description{width:min(54ch,100%);color:#d9dde6;font-size:16px;line-height:1.55;text-shadow:0 1px 12px rgba(0,0,0,.6)}
+.mpt-composer-wrap{width:min(740px,100%);display:flex;flex-direction:column;align-items:center;gap:12px}
+.mpt-composer{--mx:50%;--my:0%;position:relative;width:100%;text-align:left;border-radius:24px;padding:20px 20px 16px 22px;background:var(--mpt-glass);backdrop-filter:blur(26px) saturate(150%);-webkit-backdrop-filter:blur(26px) saturate(150%);box-shadow:inset 0 0 0 1px var(--mpt-line),inset 0 1px 0 rgba(255,255,255,.08),0 24px 70px rgba(0,0,0,.5);transition:box-shadow .35s ease}
+.mpt-composer:focus-within{box-shadow:inset 0 0 0 1px rgba(169,220,255,.35),inset 0 1px 0 rgba(255,255,255,.1),0 0 0 5px rgba(169,220,255,.06),0 24px 70px rgba(0,0,0,.55)}
+.mpt-composer :is(input,textarea):focus-visible{outline:2px solid var(--mpt-a2);outline-offset:2px}
 .mpt-composer[data-nudge="true"]{animation:mpt-nudge .45s cubic-bezier(.36,.07,.19,.97)}
 @keyframes mpt-nudge{20%{transform:translateX(-7px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(2px)}}
 .mpt-sheen{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;pointer-events:none;background:radial-gradient(420px circle at var(--mx) var(--my),rgba(255,255,255,.075),transparent 55%);opacity:.9}
 .mpt-field{position:relative}
-.mpt-input{display:block;width:100%;min-height:52px;max-height:180px;resize:none;border:0;outline:0;background:transparent;color:var(--mpt-fg);font:inherit;font-size:16px;line-height:1.55;letter-spacing:.005em;padding:0;field-sizing:content}
+.mpt-input{display:block;width:100%;min-height:54px;max-height:180px;resize:none;border:0;outline:0;background:transparent;color:var(--mpt-fg);font:inherit;font-size:15.5px;line-height:1.55;letter-spacing:.005em;padding:0;field-sizing:content}
 .mpt-root .mpt-input:focus-visible{outline:none}
-.mpt-ph{position:absolute;left:0;top:0;right:0;font-size:16px;line-height:1.55;color:#85868b;pointer-events:none;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.mpt-caret{display:inline-block;width:2px;height:1.05em;margin-left:2px;vertical-align:-2px;background:var(--mpt-a2);animation:mpt-blink 1s steps(1) infinite}
 @keyframes mpt-blink{50%{opacity:0}}
 .mpt-files{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .mpt-file{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 6px 0 9px;border-radius:9px;font-size:12px;color:#c9c9ce;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);max-width:220px}
@@ -1763,17 +1572,21 @@ const MPT_CSS = `
 .mpt-file .mpt-picon{width:11px;height:11px;fill:var(--mpt-a2)}
 .mpt-file button{width:18px;height:18px;border-radius:6px;font-size:11px;color:#9a9aa2;display:grid;place-items:center}
 .mpt-file button:hover{background:rgba(255,255,255,.1);color:#fff}
-.mpt-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:22px}
-.mpt-chips{display:flex;flex-wrap:wrap;gap:6px}
-.mpt-chip{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 11px 0 9px;border-radius:10px;font-size:12.5px;font-weight:500;color:#9d9da4;background:linear-gradient(180deg,rgba(255,255,255,.085),rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);transition:color .2s,background .2s,box-shadow .2s,transform .2s}
+.mpt-tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px 14px;margin-top:18px;min-width:0}
+.mpt-chips{display:flex;flex-wrap:wrap;gap:6px;flex:1 0 auto;max-width:100%;min-width:0}
+.mpt-chip{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 11px 0 9px;border-radius:10px;font-size:12.5px;font-weight:500;color:#b2b4bc;background:linear-gradient(180deg,rgba(255,255,255,.085),rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);transition:color .2s,background .2s,box-shadow .2s,transform .2s}
 .mpt-chip .mpt-picon{width:12px;height:12px;fill:currentColor}
-.mpt-chip:hover{color:#d4d4d8;background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.07))}
-.mpt-chip[aria-checked="true"]{color:#fff;background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.08));box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
+.mpt-chip:hover{color:#e6e8ee;background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.07))}
+.mpt-chip[aria-checked="true"]{color:#fff;background:linear-gradient(180deg,rgba(169,220,255,.18),rgba(95,178,242,.09));box-shadow:inset 0 0 0 1px rgba(169,220,255,.32)}
 .mpt-chip[aria-checked="true"] .mpt-picon{fill:var(--mpt-a2)}
 .mpt-chip:active{transform:scale(.96)}
-.mpt-right{display:flex;align-items:center;gap:6px;flex:none}
+.mpt-right{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;flex:1 1 auto;min-width:0}
+.mpt-toolbar-options,.mpt-toolbar-submit{display:flex;align-items:center;gap:6px;flex:none;max-width:100%}
+.mpt-toolbar-submit{margin-left:auto}
+.mpt-toolbar-submit > button{flex:none}
+.mpt-hint{text-align:center}
 .mpt-model-wrap{position:relative}
-.mpt-model{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 10px;border-radius:10px;font-size:12.5px;color:#a3a3aa;transition:background .2s,color .2s}
+.mpt-model{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 10px;border-radius:10px;font-size:12.5px;color:#b2b4bc;transition:background .2s,color .2s}
 .mpt-model:hover,.mpt-model[aria-expanded="true"]{background:rgba(255,255,255,.07);color:#fff}
 .mpt-model .mpt-picon{width:11px;height:11px;fill:var(--mpt-a2)}
 .mpt-chev{width:9px;height:6px;transition:transform .3s}
@@ -1781,32 +1594,29 @@ const MPT_CSS = `
 .mpt-menu{position:absolute;right:0;bottom:calc(100% + 10px);z-index:5;min-width:200px;padding:6px;border-radius:14px;background:rgba(22,22,26,.94);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),0 18px 50px rgba(0,0,0,.55);transform-origin:90% 100%;animation:mpt-pop .28s cubic-bezier(.16,1,.3,1)}
 @keyframes mpt-pop{from{opacity:0;transform:translateY(6px) scale(.96)}}
 .mpt-menu-item{display:flex;width:100%;align-items:baseline;justify-content:space-between;gap:16px;padding:9px 10px;border-radius:9px;font-size:13.5px;text-align:left}
-.mpt-menu-item small{font-size:11.5px;color:#7d7d85}
+.mpt-menu-item small{font-size:11.5px;color:#8e9098}
 .mpt-menu-item:hover,.mpt-menu-item:focus-visible{background:rgba(255,255,255,.08)}
 .mpt-menu-item[aria-checked="true"] span{color:var(--mpt-a2)}
-.mpt-attach{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:#a6a6ad;transition:background .2s,color .2s}
+.mpt-send{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 15px;border-radius:999px;color:var(--mpt-ink);background:linear-gradient(160deg,var(--mpt-a1),var(--mpt-a2) 52%,var(--mpt-a3));box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 4px 16px var(--mpt-glow);font-size:13.5px;font-weight:650;white-space:nowrap;transition:transform .2s,filter .2s}
+.mpt-send:hover{filter:brightness(1.07)}
+.mpt-send:active{transform:scale(.97)}
+.mpt-send .mpt-picon{width:12px;height:12px;fill:currentColor}
+.mpt-attach{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:#b2b4bc;transition:background .2s,color .2s}
 .mpt-attach svg{width:19px;height:19px}
 .mpt-attach:hover{color:#fff;background:rgba(255,255,255,.07)}
-.mpt-send{position:relative;width:38px;height:38px;margin-left:4px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(160deg,var(--mpt-a1),var(--mpt-a2) 48%,var(--mpt-a3));box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 4px 16px var(--mpt-glow);transition:transform .3s cubic-bezier(.16,1,.3,1),filter .2s,opacity .3s}
-.mpt-send .mpt-picon{width:14px;height:14px;fill:var(--mpt-ink)}
-.mpt-send[data-ready="false"]{filter:saturate(.35) brightness(.8)}
-.mpt-send[data-ready="true"]{animation:mpt-ready 2.4s ease-in-out infinite}
-@keyframes mpt-ready{50%{box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 4px 26px var(--mpt-glow),0 0 0 6px rgba(255,255,255,.04)}}
-.mpt-send:hover{transform:scale(1.07)}
-.mpt-send:active{transform:scale(.94)}
-.mpt-hint{font-size:12px;color:var(--mpt-mute);letter-spacing:.01em;text-shadow:0 1px 8px rgba(0,0,0,.8)}
+.mpt-hint{font-size:12px;color:var(--mpt-mute);letter-spacing:.01em;text-shadow:0 1px 8px rgba(0,0,0,.75)}
 .mpt-hint kbd{font:inherit;font-size:11px;padding:1px 6px;border-radius:5px;background:rgba(20,20,24,.7);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);color:#e2e2e7}
-.mpt-intake-kicker{height:26px;padding:0 11px;font-size:10.5px;letter-spacing:.11em;margin-bottom:-4px}
+.mpt-intake-kicker{height:26px;padding:0 12px;font-size:11px;letter-spacing:.11em;margin-bottom:-2px}
 .mpt-project{display:grid;gap:4px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid rgba(255,255,255,.08)}
-.mpt-project-label{font-size:10.5px;font-weight:650;letter-spacing:.11em;text-transform:uppercase;color:#8b8c94}
+.mpt-project-label{font-size:11px;font-weight:650;letter-spacing:.1em;text-transform:uppercase;color:#a3b1c2}
 .mpt-project-input{width:100%;border:0;padding:0;background:transparent;color:#fff;font-size:16px;font-weight:600;letter-spacing:-.012em;outline:none}
-.mpt-project-input::placeholder{color:#6e6f78;font-weight:500}
+.mpt-project-input::placeholder,.mpt-input::placeholder{color:#8f95a1;opacity:1}
 .mpt-project-input:focus-visible{outline:none;border-radius:0}
-.mpt-load{height:32px;padding:0 10px;border-radius:10px;font-size:12px;font-weight:540;color:#c9c9d1;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.09);transition:background .2s,color .2s;white-space:nowrap}
-.mpt-load:hover:not(:disabled){background:rgba(255,255,255,.12);color:#fff}
+.mpt-load{height:32px;padding:0 10px;border-radius:10px;font-size:12px;font-weight:540;color:#d2d4dc;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);transition:background .2s,color .2s;white-space:nowrap}
+.mpt-load:hover:not(:disabled){background:rgba(255,255,255,.13);color:#fff}
 .mpt-load:disabled{opacity:.45}
 .mpt-error{max-width:62ch;font-size:12.5px;line-height:1.45;color:#ffb8ac;text-align:center;text-shadow:0 1px 8px rgba(0,0,0,.8)}
-.mpt-step-num{display:flex;align-items:baseline;gap:9px;font-size:clamp(40px,4.4vw,52px);font-weight:650;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums;margin:4px 0 2px}
+.mpt-step-num{display:flex;align-items:baseline;gap:9px;font-size:clamp(34px,3.6vw,44px);font-weight:650;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums;margin:2px 0}
 .mpt-step-num small{font-size:10.5px;font-weight:650;letter-spacing:.16em;color:var(--mpt-dim)}
 .mpt-foot-links a{color:var(--mpt-mute);transition:color .2s}
 .mpt-foot-links a:hover{color:#fff}
@@ -1814,22 +1624,12 @@ const MPT_CSS = `
 .mpt-build{display:flex;flex-direction:column;gap:14px;padding:2px 6px 0 0}
 .mpt-build-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .mpt-build-title{font-size:16px;font-weight:600;letter-spacing:-.01em}
-.mpt-build-pct{font-size:13px;color:var(--mpt-a2);font-variant-numeric:tabular-nums}
-.mpt-progress{height:4px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}
-.mpt-progress span{display:block;width:100%;height:4px;border-radius:4px;background:linear-gradient(90deg,var(--mpt-a3),var(--mpt-a1));transform-origin:0 50%;transition:transform .6s cubic-bezier(.16,1,.3,1)}
-.mpt-steps{display:grid;gap:8px}
-.mpt-step{display:flex;align-items:center;gap:10px;font-size:14px;color:#6f6f77;transition:color .4s}
-.mpt-step[data-state="active"]{color:#fff}
-.mpt-step[data-state="done"]{color:#b4b4bb}
-.mpt-step-mark{width:16px;height:16px;display:grid;place-items:center;flex:none}
-.mpt-step-mark .mpt-picon{width:13px;height:13px;fill:var(--mpt-a2)}
-.mpt-step-mark i{width:6px;height:6px;border-radius:1.5px;background:currentColor;opacity:.5}
-.mpt-step[data-state="active"] .mpt-step-mark i{opacity:1;background:var(--mpt-a2);box-shadow:8px 0 0 -1px var(--mpt-a2),-8px 0 0 -1px var(--mpt-a2);animation:mpt-spin 1s steps(4) infinite}
+.mpt-progress{width:100%;height:6px;accent-color:var(--mpt-a2)}
 @keyframes mpt-spin{to{transform:rotate(360deg)}}
 .mpt-build-foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.mpt-ghost,.mpt-solid{display:inline-grid;place-items:center;height:38px;padding:0 16px;border-radius:11px;font-size:14px;font-weight:550;letter-spacing:-.005em;transition:background .2s,filter .2s,transform .2s}
-.mpt-ghost{background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
-.mpt-ghost:hover{background:rgba(255,255,255,.13)}
+.mpt-ghost,.mpt-solid{display:inline-grid;place-items:center;height:40px;padding:0 16px;border-radius:11px;font-size:14px;font-weight:560;letter-spacing:-.005em;transition:background .2s,filter .2s,transform .2s}
+.mpt-ghost{background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.11)}
+.mpt-ghost:hover{background:rgba(255,255,255,.14)}
 .mpt-solid{color:var(--mpt-ink);background:linear-gradient(160deg,var(--mpt-a1),var(--mpt-a2) 55%,var(--mpt-a3));box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 6px 20px var(--mpt-glow)}
 .mpt-solid:hover{filter:brightness(1.06)}
 .mpt-ghost:active,.mpt-solid:active{transform:translateY(1px)}
@@ -1855,93 +1655,106 @@ const MPT_CSS = `
 .mpt-device-tabs i{width:10px;height:10px;border-radius:3px;background:rgba(255,255,255,.18)}
 .mpt-device-tabs i:first-child{background:var(--mpt-a2)}
 
-.mpt-cue{position:absolute;left:50%;bottom:26px;width:40px;height:40px;margin-left:-20px;border-radius:12px;display:grid;place-items:center;color:rgba(255,255,255,.7);transition:color .2s,background .2s}
+.mpt-cue{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:rgba(255,255,255,.72);transition:color .2s,background .2s}
 .mpt-cue .mpt-picon{width:14px;height:14px;fill:currentColor;animation:mpt-bob 2s cubic-bezier(.45,0,.55,1) infinite}
 .mpt-cue:hover{color:#fff;background:rgba(255,255,255,.06)}
 @keyframes mpt-bob{50%{transform:translateY(5px)}}
 
-.mpt-section{position:relative;z-index:1;padding:clamp(96px,16svh,170px) clamp(16px,4vw,40px)}
-.mpt-features{padding-bottom:clamp(56px,9svh,110px)}
-.mpt-inner{width:min(1140px,100%);margin:0 auto;container-type:inline-size}
-.mpt-sec-head{display:flex;flex-direction:column;align-items:center;text-align:center;gap:18px;margin-bottom:clamp(44px,7svh,72px)}
-.mpt-kicker{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#d8d8dd;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.mpt-section{position:relative;z-index:1;padding:clamp(36px,4.8svh,56px) clamp(16px,4vw,40px);scroll-margin-top:68px}
+.mpt-inner{width:min(1160px,100%);margin:0 auto;container-type:inline-size}
+.mpt-sec-head{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;margin-bottom:clamp(22px,3.2svh,32px)}
+.mpt-kicker{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:999px;font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#d8dce4;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.11);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 .mpt-kicker i{width:6px;height:6px;border-radius:1.5px;background:var(--mpt-a2);box-shadow:0 0 10px var(--mpt-a2)}
 .mpt-h2{color:#fff;filter:drop-shadow(0 4px 20px rgba(0,0,0,.45))}
-.mpt-sec-title{width:min(calc(var(--mpt-pxs) * .8 * var(--w)),100cqi)}
-.mpt-lede{max-width:54ch;font-size:clamp(15px,1.25vw,17px);color:#c4c4cb;text-shadow:0 1px 12px rgba(0,0,0,.5)}
+.mpt-sec-title{width:min(calc(var(--mpt-pxs) * .72 * var(--w)),100cqi)}
+.mpt-lede{max-width:56ch;font-size:clamp(14.5px,1.2vw,16.5px);color:#ced3de;text-shadow:0 1px 12px rgba(0,0,0,.55)}
 
-.mpt-glass{--mx:50%;--my:50%;position:relative;border-radius:22px;background:radial-gradient(360px circle at var(--mx) var(--my),rgba(255,255,255,.09),transparent 60%),linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.03)),rgba(12,12,16,.46);backdrop-filter:blur(20px) saturate(140%);-webkit-backdrop-filter:blur(20px) saturate(140%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),inset 0 1px 0 rgba(255,255,255,.12),0 20px 50px rgba(0,0,0,.28);transform-style:preserve-3d;will-change:transform}
+.mpt-glass{--mx:50%;--my:50%;position:relative;border-radius:20px;background:radial-gradient(360px circle at var(--mx) var(--my),rgba(255,255,255,.08),transparent 60%),linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.03)),rgba(12,13,18,.48);backdrop-filter:blur(20px) saturate(140%);-webkit-backdrop-filter:blur(20px) saturate(140%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),inset 0 1px 0 rgba(255,255,255,.12),0 18px 46px rgba(0,0,0,.28);transform-style:preserve-3d;will-change:transform}
+
 .mpt-features-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.mpt-feature{padding:26px 24px 28px;display:flex;flex-direction:column;gap:10px;min-height:220px}
-.mpt-feature h3{font-size:18px;font-weight:600;letter-spacing:-.015em;margin-top:10px}
-.mpt-feature p{font-size:14.5px;line-height:1.6;color:#c9cad1}
-.mpt-feature-num{position:absolute;top:22px;right:22px;font-size:12px;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.32);letter-spacing:.06em}
-.mpt-feature-icon{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(160deg,rgba(255,255,255,.16),rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.2)}
-.mpt-feature-icon .mpt-picon{width:20px;height:20px;fill:#fff;transition:fill .3s,transform .5s cubic-bezier(.16,1,.3,1)}
+.mpt-feature{padding:20px 20px 22px;display:flex;flex-direction:column;gap:8px;min-height:156px}
+.mpt-feature h3{font-size:17.5px;font-weight:600;letter-spacing:-.015em;margin-top:4px;color:#fff}
+.mpt-feature p{font-size:14px;line-height:1.55;color:#cbd0da}
+.mpt-feature-num{position:absolute;top:18px;right:20px;font-size:12px;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.35);letter-spacing:.06em}
+.mpt-feature-icon{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(160deg,rgba(255,255,255,.16),rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.2)}
+.mpt-feature-icon .mpt-picon{width:18px;height:18px;fill:#fff;transition:fill .3s,transform .5s cubic-bezier(.16,1,.3,1)}
 .mpt-feature:hover .mpt-feature-icon .mpt-picon{fill:var(--mpt-a2);transform:scale(1.12)}
 
-.mpt-cycle{position:relative;display:inline-grid;grid-template-columns:1fr 1fr;padding:4px;border-radius:13px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
-.mpt-cycle button{position:relative;z-index:1;height:34px;padding:0 16px;border-radius:9px;font-size:13.5px;font-weight:550;color:#a6a6ad;transition:color .3s}
-.mpt-cycle button[aria-pressed="true"]{color:#fff}
-.mpt-cycle em{font-style:normal;font-size:11.5px;color:var(--mpt-a2);margin-left:4px}
-.mpt-cycle-pill{position:absolute;top:4px;left:4px;width:calc(50% - 4px);height:34px;border-radius:9px;background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);transition:transform .5s cubic-bezier(.16,1,.3,1)}
-.mpt-cycle[data-yearly="true"] .mpt-cycle-pill{transform:translateX(100%)}
+.mpt-clarity-head{margin-bottom:clamp(22px,3.2svh,32px)}
+.mpt-clarity-grid{display:grid;gap:14px}
+.mpt-story-card{padding:18px 20px;display:grid;grid-template-columns:minmax(270px,0.92fr) minmax(0,1.38fr);align-items:center;gap:22px}
+.mpt-story-head{display:flex;flex-direction:column;gap:7px}
+.mpt-story-tag{font-size:11px;font-weight:650;letter-spacing:.1em;text-transform:uppercase;color:var(--mpt-a2);font-variant-numeric:tabular-nums}
+.mpt-story-head h3{font-size:18.5px;font-weight:650;letter-spacing:-.015em;color:#fff}
+.mpt-story-summary{font-size:14px;line-height:1.5;color:#cbd0da}
+.mpt-story-beats{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:4px;font-size:11.5px;font-weight:580;line-height:1.35;color:var(--mpt-a1)}
+.mpt-story-beats li{display:inline-flex;align-items:center;gap:5px}
+.mpt-story-pill{padding:3px 8px;border-radius:999px;background:rgba(169,220,255,.08);box-shadow:inset 0 0 0 1px rgba(169,220,255,.18)}
+.mpt-story-arrow{color:var(--mpt-a2);font-weight:700}
+.mpt-story-stage{border-radius:14px;padding:8px;background:rgba(7,9,14,.74);box-shadow:inset 0 0 0 1px rgba(169,220,255,.18);overflow:hidden}
+.mpt-story-svg{width:100%;height:auto}
+.mpt-svg-flow{animation:mpt-svg-flow 2.8s linear infinite}
+.mpt-svg-pulse{animation:mpt-svg-pulse 3s ease-in-out infinite}
+@keyframes mpt-svg-flow{to{stroke-dashoffset:-48}}
+@keyframes mpt-svg-pulse{0%,100%{opacity:.92}50%{opacity:1;filter:drop-shadow(0 0 6px rgba(95,178,242,.36))}}
+
 .mpt-plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch}
-.mpt-plan{padding:28px 26px;display:flex;flex-direction:column;gap:14px}
-.mpt-plan[data-featured]{background:radial-gradient(360px circle at var(--mx) var(--my),rgba(255,255,255,.12),transparent 60%),linear-gradient(180deg,rgba(255,255,255,.11),rgba(255,255,255,.045));box-shadow:inset 0 0 0 1px rgba(255,255,255,.18),inset 0 1px 0 rgba(255,255,255,.2),0 0 0 1px var(--mpt-glow),0 30px 80px rgba(0,0,0,.35),0 0 60px -20px var(--mpt-glow)}
+.mpt-plan{padding:22px 22px 24px;display:flex;flex-direction:column;gap:12px}
+.mpt-plan[data-featured]{background:radial-gradient(360px circle at var(--mx) var(--my),rgba(255,255,255,.12),transparent 60%),linear-gradient(180deg,rgba(255,255,255,.11),rgba(255,255,255,.045));box-shadow:inset 0 0 0 1px rgba(255,255,255,.2),inset 0 1px 0 rgba(255,255,255,.22),0 0 0 1px var(--mpt-glow),0 24px 60px rgba(0,0,0,.35)}
 .mpt-plan-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.mpt-plan h3{font-size:19px;font-weight:600;letter-spacing:-.015em}
+.mpt-plan h3{font-size:18.5px;font-weight:600;letter-spacing:-.015em;color:#fff}
 .mpt-badge{font-size:11px;font-weight:650;letter-spacing:.04em;padding:4px 9px;border-radius:999px;color:var(--mpt-ink);background:linear-gradient(160deg,var(--mpt-a1),var(--mpt-a2))}
-.mpt-plan-blurb{font-size:14px;color:#acadb5;min-height:2.6em}
-.mpt-price{display:flex;align-items:flex-end;gap:10px;margin:6px 0 4px}
-.mpt-price-num{font-size:clamp(40px,4.4vw,52px);font-weight:650;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
-.mpt-price-per{display:flex;flex-direction:column;font-size:13px;color:#b8b8bf;line-height:1.3;padding-bottom:4px}
-.mpt-price-per small{font-size:11.5px;color:var(--mpt-dim)}
-.mpt-plan-cta{width:100%;height:44px}
-.mpt-plan-list{display:grid;gap:10px;margin-top:8px;padding-top:18px;border-top:1px solid rgba(255,255,255,.08)}
-.mpt-plan-list li{display:flex;align-items:center;gap:10px;font-size:14px;color:#cfd0d6}
+.mpt-plan-blurb{font-size:14px;line-height:1.5;color:#bcc1cc;min-height:2.8em}
+.mpt-plan-cta{width:100%;height:42px}
+.mpt-plan-list{display:grid;gap:8px;margin-top:6px;padding-top:14px;border-top:1px solid rgba(255,255,255,.08)}
+.mpt-plan-list li{display:flex;align-items:center;gap:9px;font-size:13.5px;color:#cfd3dc}
 .mpt-plan-list .mpt-picon{width:12px;height:12px;fill:var(--mpt-a2);flex:none}
 
-.mpt-foot{position:relative;z-index:1;padding:clamp(60px,10svh,110px) clamp(16px,4vw,40px) 36px;background:linear-gradient(180deg,transparent,rgba(5,5,6,.75) 40%)}
-.mpt-foot-mark{display:flex;justify-content:center;color:rgba(255,255,255,.92);margin-bottom:clamp(40px,7svh,70px)}
-.mpt-foot-mark .mpt-ptext{width:min(100%,980px)}
-.mpt-foot-row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-top:22px;border-top:1px solid rgba(255,255,255,.08);font-size:13.5px;color:var(--mpt-mute)}
-.mpt-foot-brand{display:inline-flex;align-items:center;gap:10px}
-.mpt-mark-sm{width:22px;height:22px}
-.mpt-foot-links{display:flex;gap:20px}
-.mpt-foot-links button{color:var(--mpt-mute);transition:color .2s}
-.mpt-foot-links button:hover{color:#fff}
+.mpt-foot{position:relative;z-index:1;padding:32px clamp(16px,4vw,40px) 28px;background:linear-gradient(180deg,transparent,rgba(5,5,6,.8) 45%)}
+.mpt-foot-row,.mpt-foot-links{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
+.mpt-foot-row{justify-content:space-between;padding-top:20px;border-top:1px solid rgba(255,255,255,.09)}
+.mpt-foot-brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:var(--mpt-mute);font-size:13px}
+.mpt-foot-links :is(a,button){display:inline-flex;align-items:center;min-height:34px;color:var(--mpt-mute);font-size:13.5px}
+.mpt-foot-links :is(a,button):hover{color:#fff;text-decoration:underline;text-underline-offset:3px}
 
 @media (max-width:980px){
 .mpt-features-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-.mpt-plans{grid-template-columns:minmax(0,1fr);max-width:520px;margin:0 auto}
-}
-@media (max-width:760px){
-.mpt-foot-logo{width:min(86vw,520px)}
-.mpt-links,.mpt-bar>.mpt-cta{display:none}
+.mpt-story-card{grid-template-columns:minmax(0,1fr);gap:16px;padding:20px}
+.mpt-plans{grid-template-columns:minmax(0,1fr);max-width:540px;margin:0 auto}
+.mpt-links{display:none}
 .mpt-burger{display:grid}
-.mpt-bar{height:64px}
+.mpt-bar{height:64px;gap:8px;padding:0 16px}
+.mpt-brand-logo{width:min(48vw,170px)}
+.mpt-bar-actions{gap:7px}
 .mpt-sheet{display:grid;position:absolute;top:70px;left:14px;right:14px;grid-template-rows:0fr;transition:grid-template-rows .4s cubic-bezier(.16,1,.3,1);pointer-events:none}
 .mpt-sheet[data-open="true"]{grid-template-rows:1fr;pointer-events:auto}
 .mpt-sheet-inner{overflow:hidden;min-height:0}
 .mpt-sheet-panel{display:grid;gap:4px;padding:12px;border-radius:18px;background:rgba(20,20,24,.92);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),0 20px 50px rgba(0,0,0,.5)}
 .mpt-sheet .mpt-link{text-align:left;padding:12px;font-size:16px}
 .mpt-cta-wide{width:100%;margin-top:6px}
-.mpt-hero{padding-top:84px;gap:30px;--mpt-pxs:6px}
-.mpt-composer{padding:18px 14px 14px 18px;border-radius:22px}
-.mpt-tools{flex-direction:column;align-items:stretch;gap:14px;margin-top:16px}
-.mpt-right{justify-content:flex-end}
-.mpt-model-wrap{margin-right:auto}
-.mpt-menu{left:0;right:auto;transform-origin:10% 100%}
-.mpt-features-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:760px){
+.mpt-hero{min-height:var(--mpt-h);padding:84px 16px 40px;gap:18px;--mpt-pxs:5.5px}
+.mpt-composer{padding:18px 14px 14px;border-radius:20px}
+.mpt-tools{display:grid;gap:12px;margin-top:16px}
+.mpt-right{justify-content:space-between}
+.mpt-bar-actions .mpt-cta{height:38px;padding-inline:12px;white-space:nowrap;font-size:13px}
+.mpt-features-grid{grid-template-columns:minmax(0,1fr);gap:14px}
 .mpt-feature{min-height:0}
+.mpt-section{padding-block:36px}
+.mpt-story-card{padding:16px}
+.mpt-story-stage{padding:6px}
+.mpt-burger{width:var(--control-size);height:var(--control-size)}
 .mpt-done{grid-template-columns:1fr}
 .mpt-device{justify-self:center}
-.mpt-hint{display:none}
+.mpt-hint{line-height:1.8}
 }
 @media (max-width:420px){
 .mpt-chip{height:30px;padding:0 9px 0 8px;font-size:12px}
-.mpt-input,.mpt-ph{font-size:15px}
+.mpt-input{font-size:15px}
+.mpt-brand-logo{width:min(43vw,148px)}
+.mpt-bar-actions[data-signed-in="true"] .mpt-cta{display:none}
+.mpt-load{padding:0 8px}
 }
 
 .mpt-root[data-motion="reduced"] *{animation:none;transition-duration:.01ms}

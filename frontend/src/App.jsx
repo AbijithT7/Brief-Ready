@@ -1,8 +1,12 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
+import { AuthProvider, useAuth } from './auth/AuthContext'
+import ProtectedRoute from './auth/ProtectedRoute'
 import Layout from './components/Layout'
-import { EmptyState } from './components/States'
+import { EmptyState, Loading } from './components/States'
 import { EXAMPLE_ID } from './data/example'
+import AccountSettings from './pages/AccountSettings'
+import Login from './pages/Login'
 import Landing from './pages/Landing'
 import Library from './pages/Library'
 import NewBrief from './pages/NewBrief'
@@ -10,31 +14,49 @@ import Workspace from './pages/Workspace'
 import WorkspaceHub from './pages/WorkspaceHub'
 import './App.css'
 
-export default function App() {
-  const [draft, setDraft] = useState({ project_name: '', source_text: '' })
+const EMPTY_DRAFT = { project_name: '', source_text: '', project_type: 'Website' }
+
+function PublicExample() {
+  const { status, user } = useAuth()
+  if (status === 'loading') return <Loading>Restoring your session…</Loading>
+  return <Workspace key={user?.owner || 'public'} forcedId={EXAMPLE_ID} />
+}
+
+function AppRoutes() {
+  const { status, user } = useAuth()
+  const owner = user?.owner || null
+  const [saved, setSaved] = useState({ owner: null, draft: EMPTY_DRAFT })
+  const draft = saved.owner && saved.owner !== owner ? EMPTY_DRAFT : saved.draft
+  if ((status === 'authenticated' || status === 'anonymous') && saved.owner !== owner) {
+    setSaved({ owner, draft: saved.owner ? EMPTY_DRAFT : saved.draft })
+  }
+  const setDraft = useCallback(next => {
+    setSaved(current => ({
+      owner,
+      draft: typeof next === 'function' ? next(current.owner && current.owner !== owner ? EMPTY_DRAFT : current.draft) : next,
+    }))
+  }, [owner])
+
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route element={<Layout />}>
-          <Route index element={<Landing draft={draft} setDraft={setDraft} />} />
-          <Route path="new" element={<NewBrief draft={draft} setDraft={setDraft} />} />
-          <Route path="workspace" element={<WorkspaceHub />} />
-          <Route path="example" element={<Workspace forcedId={EXAMPLE_ID} />} />
-          <Route path="library" element={<Library />} />
-          <Route path="analyses/:analysisId" element={<Workspace />} />
-          <Route
-            path="*"
-            element={
-              <div className="panel">
-                <EmptyState
-                  title="Page not found"
-                  action={<Link className="button secondary" to="/">New brief</Link>}
-                />
-              </div>
-            }
-          />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+    <Routes>
+      <Route path="login" element={<Login />} />
+      <Route element={<Layout />}>
+        <Route index element={<Landing setDraft={setDraft} />} />
+        <Route path="new" element={<ProtectedRoute><NewBrief draft={draft} setDraft={setDraft} /></ProtectedRoute>} />
+        <Route path="workspace" element={<ProtectedRoute><WorkspaceHub /></ProtectedRoute>} />
+        <Route path="account" element={<ProtectedRoute><AccountSettings /></ProtectedRoute>} />
+        <Route path="example" element={<PublicExample />} />
+        <Route path={`analyses/${EXAMPLE_ID}`} element={<PublicExample />} />
+        <Route path="analyses/:analysisId" element={<ProtectedRoute><Workspace /></ProtectedRoute>} />
+        <Route path="library" element={<Library />} />
+        <Route path="*" element={<div className="panel">
+          <EmptyState title="Page not found" action={<Link className="button secondary" to="/">Go to homepage</Link>} />
+        </div>} />
+      </Route>
+    </Routes>
   )
+}
+
+export default function App() {
+  return <BrowserRouter><AuthProvider><AppRoutes /></AuthProvider></BrowserRouter>
 }

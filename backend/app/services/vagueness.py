@@ -27,6 +27,7 @@ SUBJECTIVE_PHRASES = (
     "user friendly",
     "minimalist",
     "premium",
+    "elegant",
     "luxurious",
     "luxury",
     "elevated",

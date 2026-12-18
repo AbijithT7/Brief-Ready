@@ -28,17 +28,17 @@ export default function SourcePanel({ source, range, hint, index, total, onStep,
           {expanded ? <>Collapse <ChevronUp size={15} /></> : <>Read full text <ChevronDown size={15} /></>}
         </button>
       </div>
-      {!expanded && (
+      {!expanded && range && (
         <div className="source-preview">
-          {range ? <><Quote size={14} /><span><mark>{source.slice(start, end)}</mark></span></> : <span>{hint}</span>}
+          <Quote size={14} /><span><mark>{source.slice(start, end)}</mark></span>
         </div>
       )}
       <div className="source-full" id="full-source">
         <div className="source-body" ref={body}>
           {range ? <>{source.slice(0, start)}<mark ref={mark}>{source.slice(start, end)}</mark>{source.slice(end)}</> : source || 'No source message supplied.'}
         </div>
-        <div className={'source-hint ' + (range ? 'linked' : '')}><Link2 size={15} /><span>{hint}</span></div>
       </div>
+      <div className={'source-hint ' + (range ? 'linked' : '')}><Link2 size={15} /><span>{hint}</span></div>
       {total > 0 && (
         <div className="source-navigation">
           <span>{index < 0 ? `${total} requirements` : `Requirement ${index + 1} of ${total}`}</span>

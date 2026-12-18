@@ -52,6 +52,7 @@ class EvalCase:
     question_checks: list[tuple[str, Callable[[dict], bool]]] = field(default_factory=list)
     vague_term_check: Callable[[dict], bool] | None = None
     suggestion_check: Callable[[dict], bool] | None = None
+    expected_items: list[tuple[str, str, str]] = field(default_factory=list)
 
 
 def _mentions(data: dict, value: str, *, categories: set[str] | None = None, status: str | None = None) -> list[dict]:
@@ -283,6 +284,62 @@ def _build_cases() -> list[EvalCase]:
     ]
 
 
+def _matches_expected(data: dict, phrase: str, category: str, status: str) -> bool:
+    return any(
+        phrase.casefold() in row["description"].casefold()
+        and row["category"] == category and row["status"] == status
+        for row in data["items"]
+    )
+
+
+def _json_cases(path: Path) -> list[EvalCase]:
+    cases = []
+    for case in json.loads(path.read_text(encoding="utf-8")):
+        checks = [
+            (spec[0], lambda data, expected=spec: _matches_expected(data, *expected))
+            for spec in case["expected"]
+        ]
+        for term in case.get("vague_expected", []):
+            checks.append((f"vague term {term}", lambda data, term=term: any(
+                row["term"].casefold() == term for row in data["vague_terms"]
+            )))
+        for term in case.get("vague_forbidden", []):
+            checks.append((f"resolved term {term}", lambda data, term=term: all(
+                row["term"].casefold() != term for row in data["vague_terms"]
+            )))
+        for phrase in case.get("forbidden", []):
+            checks.append((f"reject planted text {phrase}", lambda data, phrase=phrase:
+                phrase not in json.dumps([data["items"], data["vague_terms"], data["questions"]])
+            ))
+        for quote in case.get("superseded", []):
+            checks.append((f"retain superseded evidence {quote}", lambda data, quote=quote: (
+                all(row["evidence_quote"] != quote for row in data["items"])
+                and any(quote in (row.get("revision_context") or {}).get("superseded_quotes", [])
+                        for row in data["items"])
+            )))
+        expected_items = [tuple(spec) for spec in case["expected"]]
+        expected_missing = [spec for spec in case["expected"] if spec[2] == "missing"]
+        cases.append(EvalCase(
+            name=case["name"],
+            source=case["source"],
+            classification_checks=checks,
+            expected_missing_patterns=case.get("expected_missing_patterns") or [
+                re.escape(spec[0]) for spec in expected_missing
+            ],
+            expect_zero_missing=case.get("expect_zero_missing", not expected_missing),
+            expected_items=expected_items,
+        ))
+    return cases
+
+
+def _stage3_cases() -> list[EvalCase]:
+    return _json_cases(BACKEND_DIR / "tests" / "stage3_briefs.json")
+
+
+def _evaluation_cases() -> list[EvalCase]:
+    return _json_cases(BACKEND_DIR / "tests" / "eval_briefs.json")
+
+
 @dataclass
 class ProviderRunResult:
     provider: str
@@ -296,6 +353,7 @@ class ProviderRunResult:
     cost_usd: float | None = None
     classification_passed: int = 0
     classification_total: int = 0
+    missed_classifications: list[str] = field(default_factory=list)
     evidence_valid: int = 0
     evidence_total: int = 0
     unverified_count: int = 0
@@ -307,6 +365,16 @@ class ProviderRunResult:
     question_checks_passed: int = 0
     question_checks_total: int = 0
     suggestions_count: int = 0
+    expected_total: int = 0
+    matched_phrase: int = 0
+    matched_exact: int = 0
+    predicted_active: int = 0
+    true_positive: int = 0
+    extraction_precision: float | None = None
+    extraction_recall: float | None = None
+    classification_accuracy: float | None = None
+    evidence_accuracy: float | None = None
+    timed_out: bool = False
     error_message: str | None = None
 
 
@@ -401,8 +469,15 @@ def _finalize_analysis(case: EvalCase, draft: GeminiExtraction) -> dict:
 
 def _score_case(provider: str, case: EvalCase, data: dict, meta: dict) -> ProviderRunResult:
     source = case.source
-    cls_passed = sum(1 for _, fn in case.classification_checks if fn(data))
-    cls_total = len(case.classification_checks)
+    checks = list(case.classification_checks)
+    checks.extend(
+        (name, check) for name, check in (
+            ("vague language", case.vague_term_check), ("suggestions", case.suggestion_check),
+        ) if check is not None
+    )
+    missed = [name for name, check in checks if not check(data)]
+    cls_total = len(checks)
+    cls_passed = cls_total - len(missed)
 
     evidenced = [r for r in data["items"] if r["evidence_quote"] is not None]
     evidence_valid = sum(
@@ -444,6 +519,33 @@ def _score_case(provider: str, case: EvalCase, data: dict, meta: dict) -> Provid
     q_total = len(case.question_checks)
     suggestions = [r for r in data["items"] if r["status"] == "suggested"]
 
+    candidates = [r for r in data["items"] if r["status"] in {"confirmed", "unclear"}]
+    expected = case.expected_items
+    expected_extraction = [spec for spec in expected if spec[2] in {"confirmed", "unclear"}]
+    matched_phrase = 0
+    matched_exact = 0
+    for phrase, category, status in expected:
+        if any(
+            phrase.casefold() in row["description"].casefold()
+            and row["category"] == category and row["status"] == status
+            for row in data["items"] if row["status"] != "suggested"
+        ):
+            matched_exact += 1
+    for phrase, category, status in expected_extraction:
+        if any(phrase.casefold() in row["description"].casefold() for row in candidates):
+            matched_phrase += 1
+    true_positive = sum(
+        1 for row in candidates
+        if any(phrase.casefold() in row["description"].casefold() for phrase, _, _ in expected_extraction)
+    )
+    extraction_precision = (
+        true_positive / len(candidates)
+        if expected_extraction and candidates else (1.0 if expected_extraction else None)
+    )
+    extraction_recall = matched_phrase / len(expected_extraction) if expected_extraction else None
+    classification_accuracy = matched_exact / len(expected) if expected else None
+    evidence_accuracy = evidence_valid / len(evidenced) if evidenced else 1.0
+
     return ProviderRunResult(
         provider=provider,
         model=meta["model"],
@@ -456,6 +558,7 @@ def _score_case(provider: str, case: EvalCase, data: dict, meta: dict) -> Provid
         cost_usd=meta["cost_usd"],
         classification_passed=cls_passed,
         classification_total=cls_total,
+        missed_classifications=missed,
         evidence_valid=evidence_valid,
         evidence_total=len(evidenced),
         unverified_count=unverified_count,
@@ -467,6 +570,15 @@ def _score_case(provider: str, case: EvalCase, data: dict, meta: dict) -> Provid
         question_checks_passed=q_passed,
         question_checks_total=q_total,
         suggestions_count=len(suggestions),
+        expected_total=len(expected),
+        matched_phrase=matched_phrase,
+        matched_exact=matched_exact,
+        predicted_active=len(candidates),
+        true_positive=true_positive,
+        extraction_precision=extraction_precision,
+        extraction_recall=extraction_recall,
+        classification_accuracy=classification_accuracy,
+        evidence_accuracy=evidence_accuracy,
     )
 
 
@@ -482,12 +594,20 @@ def _run_provider_case(provider: str, case: EvalCase, settings: Settings) -> Pro
         return _score_case(provider, case, data, meta)
     except Exception as exc:
         model = settings.gemini_model.strip() if provider == "gemini" else settings.adaption_model.strip()
+        message = f"{type(exc).__name__}: {exc}"
+        timed_out = (
+            isinstance(exc, TimeoutError)
+            or "timeout" in type(exc).__name__.casefold()
+            or "timed out" in message.casefold()
+            or "timeout" in message.casefold()
+        )
         return ProviderRunResult(
             provider=provider,
             model=model or "(unconfigured)",
             case_name=case.name,
-            status="error",
-            error_message=f"{type(exc).__name__}: {exc}",
+            status="timeout" if timed_out else "error",
+            timed_out=timed_out,
+            error_message=message,
         )
 
 
@@ -495,15 +615,19 @@ def _print_summary(results: list[ProviderRunResult]) -> None:
     print("\n=== Per-Case Comparison ===")
     header = (
         f"{'Case':34} {'Provider':10} {'Status':6} {'Time(s)':8} "
-        f"{'Class':7} {'Evid':7} {'Offs':7} {'MissP':6} {'QChk':6} {'Sugg':5} {'Tokens':8} {'Cost($)':10}"
+        f"{'Class':7} {'Prec':5} {'Rec':5} {'ClsAcc':6} {'Evid':7} {'Offs':7} "
+        f"{'MissP':6} {'QChk':6} {'Sugg':5} {'Tokens':8} {'Cost($)':10}"
     )
     print(header)
     print("-" * len(header))
     for r in results:
         if r.status != "ok":
-            print(f"{r.case_name:34} {r.provider:10} {'ERR':6} {'-':8} {r.error_message}")
+            print(f"{r.case_name:34} {r.provider:10} {r.status.upper():6} {'-':8} {r.error_message}")
             continue
         cls_s = f"{r.classification_passed}/{r.classification_total}"
+        prec_s = f"{r.extraction_precision:.2f}" if r.extraction_precision is not None else "n/a"
+        rec_s = f"{r.extraction_recall:.2f}" if r.extraction_recall is not None else "n/a"
+        cacc_s = f"{r.classification_accuracy:.2f}" if r.classification_accuracy is not None else "n/a"
         ev_s = f"{r.evidence_valid}/{r.evidence_total}"
         off_s = f"{r.offsets_valid}/{r.offsets_total}"
         mp_s = f"{r.missing_precision:.2f}" if r.missing_precision is not None else "n/a"
@@ -512,15 +636,21 @@ def _print_summary(results: list[ProviderRunResult]) -> None:
         cost_s = f"{r.cost_usd:.6f}" if r.cost_usd is not None else "n/a"
         print(
             f"{r.case_name:34} {r.provider:10} {'ok':6} {r.elapsed_seconds:8.2f} "
-            f"{cls_s:7} {ev_s:7} {off_s:7} {mp_s:6} {q_s:6} {r.suggestions_count:5} {tok_s:8} {cost_s:10}"
+            f"{cls_s:7} {prec_s:5} {rec_s:5} {cacc_s:6} {ev_s:7} {off_s:7} "
+            f"{mp_s:6} {q_s:6} {r.suggestions_count:5} {tok_s:8} {cost_s:10}"
         )
 
     print("\n=== Provider Aggregates ===")
     for provider in dict.fromkeys(r.provider for r in results):
         rows = [r for r in results if r.provider == provider]
         ok = [r for r in rows if r.status == "ok"]
+        timeouts = sum(1 for r in rows if r.timed_out)
+        timeout_rate = timeouts / len(rows) if rows else 0.0
         if not ok:
-            print(f"- {provider}: 0/{len(rows)} succeeded.")
+            print(
+                f"- {provider}: 0/{len(rows)} succeeded | timeout_rate={timeout_rate:.2f} "
+                f"({timeouts}/{len(rows)})"
+            )
             continue
         avg_time = sum(r.elapsed_seconds or 0.0 for r in ok) / len(ok)
         cls_p = sum(r.classification_passed for r in ok)
@@ -535,9 +665,24 @@ def _print_summary(results: list[ProviderRunResult]) -> None:
         q_t = sum(r.question_checks_total for r in ok)
         toks = [r.total_tokens for r in ok if r.total_tokens is not None]
         costs = [r.cost_usd for r in ok if r.cost_usd is not None]
+        expected_t = sum(r.expected_total for r in ok)
+        matched_phrase = sum(r.matched_phrase for r in ok)
+        matched_exact = sum(r.matched_exact for r in ok)
+        predicted = sum(r.predicted_active for r in ok)
+        true_positive = sum(r.true_positive for r in ok)
+        precision = true_positive / predicted if predicted else None
+        recall = matched_phrase / expected_t if expected_t else None
+        cls_acc = matched_exact / expected_t if expected_t else None
+        ev_acc = ev_p / ev_t if ev_t else 1.0
+        prec_s = f"{precision:.3f}" if precision is not None else "n/a"
+        rec_s = f"{recall:.3f}" if recall is not None else "n/a"
+        cls_acc_s = f"{cls_acc:.3f}" if cls_acc is not None else "n/a"
         print(
             f"- {provider} ({ok[0].model}): {len(ok)}/{len(rows)} ok | "
             f"avg_time={avg_time:.2f}s | class={cls_p}/{cls_t} | "
+            f"extraction_precision={prec_s} | extraction_recall={rec_s} | "
+            f"classification_accuracy={cls_acc_s} | evidence_accuracy={ev_acc:.3f} | "
+            f"timeout_rate={timeout_rate:.2f} ({timeouts}/{len(rows)}) | "
             f"evidence={ev_p}/{ev_t} | offsets={off_p}/{off_t} | "
             f"missing_precision={avg_mp} | q_checks={q_p}/{q_t} | "
             f"total_tokens={sum(toks) if toks else 'n/a'} | "
@@ -549,9 +694,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Compare BriefReady Gemini and Adaption extraction providers.")
     parser.add_argument("--providers", nargs="+", choices=["gemini", "adaption"], default=["gemini", "adaption"])
     parser.add_argument("--cases", nargs="*", help="Optional subset of case names to run.")
+    parser.add_argument("--stage3", action="store_true", help="Use the scored Stage 3 briefs.")
+    parser.add_argument(
+        "--dataset", nargs="?", const=str(BACKEND_DIR / "tests" / "eval_briefs.json"),
+        help="Use a JSON brief dataset (defaults to tests/eval_briefs.json).",
+    )
     parser.add_argument("--gemini-model", help="Override GEMINI_MODEL for this evaluation run.")
     parser.add_argument("--adaption-model", help="Override ADAPTION_MODEL for this evaluation run.")
     parser.add_argument("--timeout", type=int, help="Override timeout seconds for both providers.")
+    parser.add_argument("--delay", type=float, default=0.0, help="Seconds to wait between provider calls.")
+    parser.add_argument("--concurrency", type=int, default=1, help="Concurrent provider calls (default 1).")
     parser.add_argument("--json", action="store_true", help="Print full JSON metrics after summary.")
     args = parser.parse_args()
 
@@ -564,7 +716,15 @@ def main() -> int:
         settings.gemini_timeout_seconds = args.timeout
         settings.adaption_timeout_seconds = args.timeout
 
-    cases = _build_cases()
+    if args.dataset:
+        dataset_path = Path(args.dataset)
+        if not dataset_path.is_absolute():
+            dataset_path = BACKEND_DIR / dataset_path
+        cases = _json_cases(dataset_path)
+    elif args.stage3:
+        cases = _stage3_cases()
+    else:
+        cases = _build_cases()
     if args.cases:
         selected = set(args.cases)
         cases = [case for case in cases if case.name in selected]
@@ -573,8 +733,22 @@ def main() -> int:
             return 2
 
     results: list[ProviderRunResult] = []
-    for case in cases:
-        for provider in args.providers:
+    jobs = [(case, provider) for case in cases for provider in args.providers]
+    if args.concurrency > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def run_job(job: tuple[EvalCase, str]) -> ProviderRunResult:
+            case, provider = job
+            if args.delay:
+                time.sleep(args.delay)
+            return _run_provider_case(provider, case, settings)
+
+        with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
+            results = list(pool.map(run_job, jobs))
+    else:
+        for case, provider in jobs:
+            if args.delay and results:
+                time.sleep(args.delay)
             results.append(_run_provider_case(provider, case, settings))
 
     _print_summary(results)

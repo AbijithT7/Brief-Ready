@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Copy, Download, FileDown, FileText, X } from 'lucide-react'
+import { Link, useLocation } from 'react-router-dom'
+import { useAuth } from '../auth/AuthContext'
 import { useResource } from '../hooks/useResource'
-import { downloadPdf, exportAnalysis } from '../services/api'
+import { exportAnalysis, savePdf } from '../services/api'
 import { markdownFilename, pdfFilename } from '../utils/review'
 import { ErrorMessage, Loading } from './States'
 
 export default function ExportDialog({ analysis, notes, onClose }) {
+  const { isAuthenticated, mockMode } = useAuth()
+  const { pathname, search } = useLocation()
   const dialog = useRef(null)
   const preview = useRef(null)
   const [notice, setNotice] = useState('')
@@ -30,15 +34,7 @@ export default function ExportDialog({ analysis, notes, onClose }) {
     setNotice('Preparing PDF…')
     setCopyError('')
     try {
-      const { blob, filename } = await downloadPdf(analysis)
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = filename
-      document.body.append(link)
-      link.click()
-      link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      await savePdf(analysis)
       setNotice('PDF downloaded.')
     } catch (err) {
       setCopyError(err.message)
@@ -107,9 +103,11 @@ export default function ExportDialog({ analysis, notes, onClose }) {
               Print-ready brief containing executive summary, objectives, approved requirements, scope &amp; exclusions, resolved and unresolved clarifications, budget &amp; timeline, categorised deliverables, and source evidence.
             </p>
           </div>
-          <button type="button" className="button primary" disabled={pdfBusy} onClick={pdf}>
+          {isAuthenticated || mockMode ? <button type="button" className="button primary" disabled={pdfBusy} onClick={pdf}>
             <Download size={16} />{pdfBusy ? 'Generating PDF…' : 'Download PDF'}
-          </button>
+          </button> : <Link className="button primary" to={`/login?next=${encodeURIComponent(pathname + search)}`}>
+            Sign in to download PDF
+          </Link>}
         </section>
 
         <section className="export-secondary-card">

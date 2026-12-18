@@ -21,6 +21,10 @@ Request:
 "project_name": "Website Development"
 }
 
+The optional `project_type` accepts `Website`, `Mobile app`, `Dashboard`, or
+`Internal tool`. The provider receives it as project context. Evidence offsets
+continue to index the original `source_text`.
+
 Response:
 {
 "analysis_id": "uuid",
@@ -238,3 +242,123 @@ When raising conversation limits, also allow enough request bytes for JSON escap
 connectivity and returns `{"status":"ok"}` or 503 with
 `{"detail":"Database is unavailable."}`. It does not check provider credentials,
 provider availability, or schema migrations.
+
+## Scope Time Machine
+
+All routes below are relative to `/api/analyses/{analysis_id}/scope` and use the
+project owner's bearer session.
+
+| Method and path | Result |
+| --- | --- |
+| `POST /versions` | Publish version 1 from the saved brief's accepted requirements and their resolved clarifications. |
+| `GET /versions` | List approved versions newest first. |
+| `GET /versions/latest` | Read the current official requirements. |
+| `GET /versions/{version}` | Read an immutable historical snapshot. |
+| `POST /submissions` | Analyse `{"source_text":"..."}` against the latest approved version and return its change proposals. |
+| `GET /submissions` | List submission history newest first. |
+| `GET /submissions/{submission_id}` | Read the source message, proposed changes and review outcomes. |
+| `PATCH /submissions/{submission_id}/changes/{change_id}` | Review one change with `{"decision":"approved","expected_version":1}` or `"rejected"` as the decision. |
+
+Collection endpoints accept `limit` and `offset`. Approval creates a new official
+version and records the reviewer and timestamp in the same transaction. Rejection
+records the decision without issuing a version. An outdated approval returns
+409. Refresh after another approval in the same submission, or analyse the
+message again if a different submission advanced the scope. Contradictions and
+uncertain changes carry clarification questions and require clearer client
+communication before they can affect scope.
+
+The submission response includes previous and proposed requirements, evidence
+quotes and source offsets. Offsets index the original source text and use
+an exclusive end. A requirement's `source_id` identifies the original analysis
+or the submission containing its evidence. A null quote means there is no
+verified quotation for that side, including new work with no predecessor and
+unchanged work the client did not mention. Confirmed impacts come from recorded
+requirement links. AI-suggested impacts need human verification.
+
+The saved brief and its existing exports remain editable working documents.
+Use the scope endpoints for the approved record. Legacy projects can publish
+version 1 after accepting the requirements they want in the baseline.
+
+## Misunderstanding Simulator
+
+Routes are relative to `/api/analyses/{analysis_id}/simulations` and require the
+project owner's bearer session. The existing clarification question ID identifies
+each comparison.
+
+In a saved brief, open **Questions** and choose **Compare interpretations** on an
+eligible clarification question. The comparison shows each option alongside its
+trade-offs and source quotation. **Review scope change** opens the linked
+proposal in Scope Time Machine.
+
+| Method and path | Result |
+| --- | --- |
+| `GET /` | List open evidence-backed ambiguities and previously generated comparisons. |
+| `POST /{question_id}/generate` | Generate two to four AI-suggested interpretations or return the saved comparison. |
+| `GET /{question_id}` | Read the comparison, existing question, current decision, and audit history. |
+| `PATCH /{question_id}` | Record a human decision using the current simulation and question revisions. |
+
+Each option includes its title, practical explanation, a possible implementation,
+impact areas, a material scope flag, related requirement IDs, and verified original
+source offsets. These options are hypotheses. The verified quotation supports the
+existence of an ambiguity, and the existing question is the text to use with the
+client.
+
+Send `action`, `expected_revision` and `expected_question_revision` in every
+update. The last two values come from `revision` and `question_revision` in the
+comparison response. A stale update returns 409.
+
+| Action | Effect |
+| --- | --- |
+| `select` | Save a provisional choice. Supply `interpretation_id`. |
+| `reject_all` | Clear the provisional selection and keep the comparison history. |
+| `request_clarification` | Record that the existing question needs client follow-up. Send the returned question through your chosen client channel. |
+| `record_answer` | Store the client's actual wording on the existing question. Supply `client_answer`. |
+| `resolve` | Confirm the recorded answer using the existing clarification validation. A selected option remains traceable to this decision. |
+
+If the requirement is already in approved scope, `resolve` returns a
+`scope_review` link to an ordinary pending Scope Time Machine change. Approve
+that change to publish the answer and interpretation decision in a new version.
+If unrelated approved work advanced the scope first, resolve the current answer
+again against the latest version and review the resulting proposal. If the
+client's answer changed, confirm the latest answer before approving. When there
+is no approved counterpart, resolution stays with the existing draft clarification
+and can be included when the accepted requirement is first published.
+
+## Definition of Done
+
+Routes are relative to `/api/analyses/{analysis_id}/definition-of-done`.
+The existing project-owner session authorizes generation, evidence submission,
+and review. Evidence attachments accept test notes, an HTTP(S) link to an
+artifact, or both. BriefReady stores the reference and never fetches the link.
+
+In the **Deliverables** tab, use **Acceptance criteria** to generate checks from
+an approved scope, review the proposed definitions, and track verification.
+
+| Method and path | Result |
+| --- | --- |
+| `POST /criteria/generate` | Generate checks for an approved requirement. Supply `requirement_id` and `expected_scope_version`. |
+| `GET /criteria` | List project criteria and their scope flags. Optional filters include `requirement_id` and the original `scope_version`. |
+| `GET /criteria/{criterion_id}` | Read a criterion, its approved requirement, original evidence, and audit history. |
+| `POST /criteria/{criterion_id}/evidence` | Attach verification evidence. Supply `expected_revision`, `label`, and at least one of `notes` or `url`. |
+| `PATCH /criteria/{criterion_id}` | Apply a human workflow action using `expected_revision`, `action`, and an optional `note`. A rejection requires a note. |
+
+Checks start in `not_started`. Use `edit_definition` with a `definition`
+containing `title`, `verification_steps`, and `expected_result` to revise
+a proposal. Use `approve_definition` to approve that definition. An edit
+requires fresh approval, and definitions lock once verification begins.
+Start verification with `start` to move to `in_progress`. After attaching evidence, `submit` moves the criterion to
+`needs_review`. An authorized `approve` marks it `passed`, and `reject`
+marks it `failed`. Restarting a failed check requires fresh evidence. Evidence
+and reviewer decisions retain the account ID, timestamp, and the evidence
+included in that review.
+
+Generation uses the latest approved requirement and its approved client
+answers, including confirmed Misunderstanding Simulator decisions. It returns
+existing applicable checks on repeat calls. Unresolved details may appear in
+`clarification_needed`. Drafting a check never changes checklist completion.
+
+Approving a change to a linked requirement adds a `scope_impact` to the
+affected criterion and preserves its previous pass or fail result for audit.
+Affected criteria are read-only and the change appears in Scope Time Machine's
+confirmed impacts. Generate fresh checks for a changed requirement from
+its latest approved version. Requests with stale revisions return 409.

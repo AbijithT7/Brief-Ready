@@ -2,18 +2,31 @@ import { EXAMPLE_ID, isExampleSource, makeExample } from '../data/example'
 import { newId } from '../utils/id'
 import { checklistMarkdown, demoMarkdown, generateLocalDeliverables, isAmbiguousAnswer, pdfFilename } from '../utils/review'
 import { changeNotes, mockPrefix, readNotes, readStored, writeStored } from './storage'
+import { clearAuth, getStoredOwner, getStoredToken, notifySessionChanged } from './session'
 
 export const mockMode = import.meta.env.VITE_DATA_MODE === 'mock'
-const baseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/+$/, '')
-const isMock = id => mockMode || id === EXAMPLE_ID || Boolean(readStored(mockPrefix + id))
-const scope = id => isMock(id) ? 'mock' : baseUrl
+export const baseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/+$/, '')
+const isMock = id => mockMode || id === EXAMPLE_ID
+const exampleKey = id => mockPrefix + (getStoredOwner() || "public") + "." + id
+const recordKey = id => id === EXAMPLE_ID && !mockMode ? exampleKey(id) : mockPrefix + id
+const scope = id => mockMode ? "mock" : isMock(id) ? recordKey(id) : baseUrl
 const pathId = encodeURIComponent
 let submittedAnalysis = null
 
-async function request(path, { method = 'GET', body, signal, markdown = false } = {}) {
+export async function apiFetch(path, options = {}) {
+  const publicAuth = ['/api/auth/login', '/api/auth/register', '/api/auth/demo'].includes(path)
+  const token = publicAuth ? '' : getStoredToken()
+  const response = await fetch(baseUrl + path, { ...options, headers: { ...options.headers, ...(token && { Authorization: "Bearer " + token }) } })
+  if (response.status === 401 && token && !path.startsWith('/api/auth/') && clearAuth(token)) {
+    notifySessionChanged()
+  }
+  return response
+}
+
+export async function request(path, { method = 'GET', body, signal, markdown = false } = {}) {
   let response
   try {
-    response = await fetch(baseUrl + path, {
+    response = await apiFetch(path, {
       method, signal,
       headers: { Accept: markdown ? 'text/markdown, text/plain, application/json' : 'application/json', ...(body && { 'Content-Type': 'application/json' }) },
       body: body ? JSON.stringify(body) : undefined,
@@ -30,13 +43,15 @@ async function request(path, { method = 'GET', body, signal, markdown = false } 
   }
   if (!response.ok) {
     const detail = Array.isArray(data?.detail) ? data.detail.map(entry => entry.msg).join(' ') : data?.detail
-    throw new Error(typeof detail === 'string' ? detail : `The analysis service returned an error (${response.status}). Please try again.`)
+    const error = new Error(typeof detail === 'string' ? detail : `The analysis service returned an error (${response.status}). Please try again.`)
+    error.status = response.status
+    throw error
   }
   return data
 }
 
 function getMock(id) {
-  const record = readStored(mockPrefix + id)
+  const record = readStored(recordKey(id))
   if (record) return record
   if (id === EXAMPLE_ID) {
     const example = makeExample()
@@ -53,13 +68,17 @@ function listMockStored() {
     .filter(Boolean)
 }
 
-export async function createAnalysis({ project_name, source_text }, signal) {
+export async function createAnalysis({ project_name, source_text, project_type }, signal) {
   const trimmedName = project_name.trim()
   if (!mockMode) {
-    const data = await request('/api/analyse', { method: 'POST', body: { project_name: trimmedName, source_text }, signal })
+    const token = getStoredToken()
+    const data = await request('/api/analyse', {
+      method: 'POST', body: { project_name: trimmedName, source_text, ...(project_type && { project_type }) }, signal,
+    })
+    if (token !== getStoredToken()) throw new DOMException('The session changed.', 'AbortError')
     if (!data?.analysis_id) throw new Error('The analysis service did not return a brief ID.')
     // POST already contains the review data. Hand it to the next view in memory.
-    submittedAnalysis = { ...data, source_text }
+    submittedAnalysis = { token, data: { ...data, source_text } }
     return data.analysis_id
   }
   const duplicate = listMockStored().find(
@@ -72,7 +91,7 @@ export async function createAnalysis({ project_name, source_text }, signal) {
   }
   data.checklist = generateLocalDeliverables(data)
   const now = new Date().toISOString()
-  writeStored(mockPrefix + id, { ...data, created_at: now, updated_at: now })
+  writeStored(recordKey(id), { ...data, created_at: now, updated_at: now })
   return id
 }
 
@@ -88,8 +107,7 @@ export async function listAnalyses(signal) {
         if (page.length < 100) break
       }
     }
-    const drafts = listMockStored()
-    return [...rows, ...drafts.filter(draft => !rows.some(row => row.analysis_id === draft.analysis_id))]
+    return rows
   }
   return listMockStored().sort((a, b) => (b.updated_at || b.created_at || '').localeCompare(a.updated_at || a.created_at || ''))
 }
@@ -97,8 +115,8 @@ export async function listAnalyses(signal) {
 export async function getAnalysis(id, signal) {
   let analysis
   if (isMock(id)) analysis = getMock(id)
-  else if (submittedAnalysis?.analysis_id === id) {
-    analysis = submittedAnalysis
+  else if (submittedAnalysis?.token === getStoredToken() && submittedAnalysis.data.analysis_id === id) {
+    analysis = submittedAnalysis.data
     submittedAnalysis = null
   } else analysis = await request(`/api/analyses/${pathId(id)}`, { signal })
   if (!analysis?.analysis_id || typeof analysis.source_text !== 'string' ||
@@ -168,7 +186,7 @@ export async function updateRecord(id, collection, record, patch) {
       nextState.questions = updatedQuestions
     }
     nextState.checklist = generateLocalDeliverables(nextState)
-    writeStored(mockPrefix + id, nextState)
+    writeStored(recordKey(id), nextState)
     return updated
   }
   const result = await request(`/api/${collection}/${pathId(record.id)}`, { method: 'PATCH', body: patch })
@@ -203,14 +221,14 @@ export async function updateProject(id, patch) {
       }
       data.dismissed_deliverables = existingDismissed
     }
-    writeStored(mockPrefix + id, data)
+    writeStored(recordKey(id), data)
     return data
   }
   return request(`/api/analyses/${pathId(id)}`, { method: 'PATCH', body: patch })
 }
 
 export async function deleteAnalysis(id) {
-  if (isMock(id)) localStorage.removeItem(mockPrefix + id)
+  if (isMock(id)) localStorage.removeItem(recordKey(id))
   else await request(`/api/analyses/${pathId(id)}`, { method: 'DELETE' })
 }
 
@@ -227,10 +245,11 @@ export async function generateDeliverables(id, { resetDismissed = false } = {}) 
   })
 }
 
-export async function downloadPdf({ analysis_id: id, project_name: projectName }) {
+export async function downloadPdf({ analysis_id: id, project_name: projectName }, scopeVersion) {
   const local = isMock(id) ? getMock(id) : null
-  const path = local ? '/api/example/export.pdf' : `/api/analyses/${pathId(id)}/export.pdf`
-  const response = await fetch(baseUrl + path, local
+  const versionQuery = scopeVersion == null ? '' : `?scope_version=${pathId(scopeVersion)}`
+  const path = local ? '/api/example/export.pdf' : `/api/analyses/${pathId(id)}/export.pdf${versionQuery}`
+  const response = await apiFetch(path, local
     ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(local) }
     : { cache: 'no-store' })
   if (!response.ok) throw new Error('Could not generate the PDF. Check the analysis service and try again.')
@@ -240,4 +259,103 @@ export async function downloadPdf({ analysis_id: id, project_name: projectName }
   }
   const filename = response.headers.get('content-disposition')?.match(/filename="([\w-]+\.pdf)"/i)?.[1]
   return { blob: pdf, filename: filename || pdfFilename(local?.project_name ?? projectName) }
+}
+
+export async function savePdf(analysis, scopeVersion) {
+  const { blob, filename } = await downloadPdf(analysis, scopeVersion)
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export async function getScopeVersions(id, signal) {
+  if (isMock(id)) throw new Error('Scope Time Machine is available for saved projects.')
+  return request(`/api/analyses/${pathId(id)}/scope/versions`, { signal })
+}
+
+export async function getLatestScope(id, signal) {
+  if (isMock(id)) throw new Error('Scope Time Machine is available for saved projects.')
+  return request(`/api/analyses/${pathId(id)}/scope/versions/latest`, { signal })
+}
+
+export async function getScopeVersion(id, version, signal) {
+  return request(`/api/analyses/${pathId(id)}/scope/versions/${pathId(version)}`, { signal })
+}
+
+export async function publishScopeBaseline(id) {
+  if (isMock(id)) throw new Error('Scope Time Machine is available for saved projects.')
+  return request(`/api/analyses/${pathId(id)}/scope/versions`, { method: 'POST' })
+}
+
+export async function listScopeSubmissions(id, signal) {
+  if (isMock(id)) throw new Error('Scope Time Machine is available for saved projects.')
+  return request(`/api/analyses/${pathId(id)}/scope/submissions`, { signal })
+}
+
+export async function getScopeSubmission(id, submissionId, signal) {
+  if (isMock(id)) throw new Error('Scope Time Machine is available for saved projects.')
+  return request(`/api/analyses/${pathId(id)}/scope/submissions/${pathId(submissionId)}`, { signal })
+}
+
+export async function submitScopeMessage(id, sourceText, signal) {
+  if (isMock(id)) throw new Error('Scope Time Machine is available for saved projects.')
+  return request(`/api/analyses/${pathId(id)}/scope/submissions`, {
+    method: 'POST', body: { source_text: sourceText }, signal,
+  })
+}
+
+export async function reviewScopeChange(id, submissionId, changeId, decision, expectedVersion) {
+  if (isMock(id)) throw new Error('Scope Time Machine is available for saved projects.')
+  return request(`/api/analyses/${pathId(id)}/scope/submissions/${pathId(submissionId)}/changes/${pathId(changeId)}`, {
+    method: 'PATCH', body: { decision, expected_version: expectedVersion },
+  })
+}
+
+const simulationPath = (id, questionId) => `/api/analyses/${pathId(id)}/simulations/${pathId(questionId)}`
+
+export function getSimulationCandidates(id, signal) {
+  return request(`/api/analyses/${pathId(id)}/simulations`, { signal })
+}
+
+export function getSimulation(id, questionId, saved, signal) {
+  const path = simulationPath(id, questionId)
+  return request(saved ? path : path + '/generate', { method: saved ? 'GET' : 'POST', signal })
+}
+
+export function updateSimulation(id, questionId, body) {
+  return request(simulationPath(id, questionId), { method: 'PATCH', body })
+}
+
+const criteriaPath = id => `/api/analyses/${pathId(id)}/definition-of-done/criteria`
+
+export async function listAcceptanceCriteria(id, signal) {
+  const rows = []
+  for (let offset = 0; ; offset += 100) {
+    const page = await request(`${criteriaPath(id)}?limit=100&offset=${offset}`, { signal })
+    rows.push(...page)
+    if (page.length < 100) return rows
+  }
+}
+
+export function generateAcceptanceCriteria(id, requirementId, version) {
+  return request(criteriaPath(id) + '/generate', {
+    method: 'POST', body: { requirement_id: requirementId, expected_scope_version: version },
+  })
+}
+
+export function updateAcceptanceCriterion(id, criterion, action, fields = {}) {
+  return request(`${criteriaPath(id)}/${pathId(criterion.id)}`, {
+    method: 'PATCH', body: { action, expected_revision: criterion.revision, ...fields },
+  })
+}
+
+export function attachCriterionEvidence(id, criterion, fields) {
+  return request(`${criteriaPath(id)}/${pathId(criterion.id)}/evidence`, {
+    method: 'POST', body: { expected_revision: criterion.revision, ...fields },
+  })
 }

@@ -15,6 +15,7 @@ class Analysis(Base):
     __tablename__ = "analyses"
 
     analysis_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    owner: Mapped[str | None] = mapped_column(index=True)
     request_key: Mapped[str | None] = mapped_column(unique=True)
     project_name: Mapped[str]
     source_text: Mapped[str] = mapped_column(Text)

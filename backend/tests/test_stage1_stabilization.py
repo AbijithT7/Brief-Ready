@@ -160,6 +160,7 @@ def test_p02_get_and_export_are_read_only_for_uninitialized_or_emptied_saved_pro
                 )
             ],
         )
+        analysis.owner = client.test_owner
         session.add(analysis)
         session.commit()
         aid = str(analysis.analysis_id)
@@ -197,6 +198,7 @@ def test_p03_structured_clarifications_lifecycle_validation_and_history(client: 
             related_item=item,
         )
         analysis = Analysis(project_name="Gallery", source_text=source, items=[item], questions=[question])
+        analysis.owner = client.test_owner
         session.add(analysis)
         session.commit()
         aid, iid, qid = str(analysis.analysis_id), str(item.id), str(question.id)

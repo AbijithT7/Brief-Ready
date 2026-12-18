@@ -26,6 +26,9 @@ def evaluate(request):
         transport = request.getfixturevalue("gemini_http")
 
     with client_context as client:
+        if transport is None:
+            from .conftest import authenticate
+            authenticate(client)
         def run(source, provider_draft):
             if transport is not None:
                 reply_with(transport, gemini_response(provider_draft))

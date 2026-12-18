@@ -2,7 +2,9 @@
 from pathlib import Path
 import re
 
-from .deliverables import is_exclusion
+from ..schemas.analysis import AnalysisResponse, ClarificationQuestionResponse
+from ..schemas.scope_history import ScopeRequirement
+from .deliverables import generate, is_exclusion
 from .pdf_font import load_bold_font, load_font
 from .project_document import PRIORITY_LABELS, build_brd, item_state
 from .wording import deliverable_title
@@ -163,10 +165,32 @@ def _safe(text: str) -> str:
     return text.encode("cp1252", errors="backslashreplace").decode("cp1252")
 
 
-def render_pdf(analysis) -> bytes:
+def _snapshot_document(analysis, snapshot):
+    items = [ScopeRequirement.model_validate(row) for row in snapshot.requirements]
+    questions = [
+        ClarificationQuestionResponse(
+            id=answer.question_id, question=answer.question, answer=answer.answer,
+            priority=answer.priority, related_item_id=item.id, user_status="accepted", resolution="resolved",
+        )
+        for item in items for answer in item.clarification_answers
+    ]
+    # The workspace checklist is mutable. Rebuild the deliverables from the selected snapshot.
+    document = AnalysisResponse(
+        analysis_id=analysis.analysis_id, project_name=analysis.project_name, updated_at=snapshot.approved_at,
+        items=items, questions=questions, vague_terms=[],
+    )
+    document.checklist = generate(document, short_titles=True)
+    return document
+
+
+def render_pdf(analysis, *, snapshot=None) -> bytes:
     font = load_font()
     bold_font = load_bold_font() if font is not None else None
-    brd = build_brd(analysis, _eligible_checklist(analysis, for_pdf=True))
+    if snapshot is None:
+        brd = build_brd(analysis, _eligible_checklist(analysis, for_pdf=True))
+    else:
+        document = _snapshot_document(analysis, snapshot)
+        brd = build_brd(document, document.checklist, scope_version=snapshot.version)
 
     pages: list[list[tuple]] = []
     page: list[tuple] = []

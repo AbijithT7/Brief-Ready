@@ -39,6 +39,8 @@ def test_api_rejects_oversized_conversations_for_each_provider_and_route(
         max_conversation_length=8,
     )
     with TestClient(create_app(settings)) as client:
+        from .conftest import authenticate
+        authenticate(client)
         response = client.post(
             path,
             json={"project_name": "Pilot", "source_text": "a" * 9},

@@ -1,17 +1,19 @@
 import { useCallback, useRef, useState } from 'react'
-import { ArrowLeft, ArrowUpRight, FileDown, FlaskConical, Highlighter, Layers3, ListChecks, MessagesSquare } from 'lucide-react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, ArrowUpRight, FileDown, FlaskConical, Highlighter, History, Layers3, ListChecks, MessagesSquare } from 'lucide-react'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
+import { useAuth } from '../auth/AuthContext'
 import DeliverablesPanel from '../components/DeliverablesPanel'
 import ExportDialog from '../components/ExportDialog'
 import PixelHeading from '../components/PixelHeading'
 import QuestionsPanel from '../components/QuestionsPanel'
 import RequirementsPanel from '../components/RequirementsPanel'
+import ScopeTimeMachine from '../components/ScopeTimeMachine'
 import SourcePanel from '../components/SourcePanel'
 import { ErrorMessage, Loading } from '../components/States'
 import VagueTermsPanel from '../components/VagueTermsPanel'
 import { EXAMPLE_ID } from '../data/example'
 import { useResource } from '../hooks/useResource'
-import { generateDeliverables, getAnalysis, updateProject, updateRecord } from '../services/api'
+import { generateDeliverables, getAnalysis, mockMode, updateProject, updateRecord } from '../services/api'
 import { checklistItems, classifications, evidenceRange, vagueRange } from '../utils/review'
 
 const sections = [
@@ -26,6 +28,9 @@ function revealItem(id) {
 }
 
 function ReviewWorkspace({ initial }) {
+  const { isDemo } = useAuth()
+  const { state } = useLocation()
+  const backToWorkspace = state?.from === '/workspace'
   const [analysis, setAnalysis] = useState(initial.analysis)
   const [notes, setNotes] = useState(initial.notes)
   const [filter, setFilter] = useState('all')
@@ -33,6 +38,7 @@ function ReviewWorkspace({ initial }) {
   const [termIndex, setTermIndex] = useState(0)
   const [sourceExpanded, setSourceExpanded] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
+  const [scopeReview, setScopeReview] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const saving = useRef(false)
@@ -67,7 +73,12 @@ function ReviewWorkspace({ initial }) {
   }
 
   function changeView(next) {
-    setParams(next === 'requirements' ? {} : { view: next }, { preventScrollReset: true })
+    setParams(current => {
+      const updated = new URLSearchParams(current)
+      if (next === 'requirements') updated.delete('view')
+      else updated.set('view', next)
+      return updated
+    }, { preventScrollReset: true, state })
   }
 
   function revealSource() {
@@ -86,6 +97,12 @@ function ReviewWorkspace({ initial }) {
     revealItem(itemId)
   }
 
+  async function refreshBrief() {
+    const fresh = await getAnalysis(id)
+    setAnalysis(fresh.analysis)
+    setNotes(prev => ({ ...prev, tasks: fresh.analysis.checklist ?? prev.tasks }))
+  }
+
   async function save(collection, record, patch) {
     if (saving.current) return null
     saving.current = true
@@ -93,9 +110,7 @@ function ReviewWorkspace({ initial }) {
     setError('')
     try {
       const updated = await updateRecord(id, collection, record, patch)
-      const fresh = await getAnalysis(id)
-      setAnalysis(fresh.analysis)
-      setNotes(prev => ({ ...prev, tasks: fresh.analysis.checklist ?? prev.tasks }))
+      await refreshBrief()
       if (patch.description !== undefined) {
         setNotes(current => ({
           ...current,
@@ -155,7 +170,9 @@ function ReviewWorkspace({ initial }) {
 
   return (
     <div className="workspace">
-      <Link to="/library" className="back-link"><ArrowLeft size={15} />Brief library</Link>
+      <Link to={backToWorkspace ? '/workspace' : '/library'} className="back-link">
+        <ArrowLeft size={15} />{backToWorkspace ? 'Back to workspace' : 'Brief library'}
+      </Link>
       <div className="page-title-row workspace-heading">
         <div>
           <div className="workspace-title"><h1><PixelHeading>{analysis.project_name}</PixelHeading></h1></div>
@@ -173,9 +190,16 @@ function ReviewWorkspace({ initial }) {
             </span>
           </div>
         </div>
-        <button type="button" className="button primary" disabled={busy} onClick={() => setExportOpen(true)}>
-          <FileDown size={16} />Export brief
-        </button>
+        <div className="inline-actions">
+          {!mockMode && analysis.analysis_id !== EXAMPLE_ID && (
+            <button type="button" className="button secondary" disabled={busy} onClick={() => setScopeReview({})}>
+              <History size={16} />Scope Time Machine
+            </button>
+          )}
+          <button type="button" className="button primary" disabled={busy} onClick={() => setExportOpen(true)}>
+            <FileDown size={16} />Export brief
+          </button>
+        </div>
       </div>
 
       <nav className="section-nav" aria-label="Brief sections">
@@ -248,9 +272,13 @@ function ReviewWorkspace({ initial }) {
           <QuestionsPanel
             questions={analysis.questions}
             items={analysis.items}
+            vagueTerms={analysis.vague_terms}
+            analysisId={!mockMode && !isDemo && id !== EXAMPLE_ID ? id : null}
             busy={busy}
             save={save}
             openItem={showRelated}
+            onQuestionUpdate={() => refreshBrief().catch(err => setError(err.message))}
+            onScopeReview={submissionId => setScopeReview({ submissionId })}
           />
         )}
         {view === 'deliverables' && (
@@ -260,11 +288,18 @@ function ReviewWorkspace({ initial }) {
             busy={busy}
             generate={generate}
             changeNotes={changeNotes}
+            verification={!mockMode && !isDemo && id !== EXAMPLE_ID ? {
+              scopeOpen: Boolean(scopeReview), openScope: submissionId => setScopeReview({ submissionId }),
+            } : null}
           />
         )}
       </div>
 
       {exportOpen && <ExportDialog analysis={analysis} notes={notes} onClose={() => setExportOpen(false)} />}
+      {scopeReview && (
+        <ScopeTimeMachine analysisId={id} projectName={analysis.project_name} canSubmit={!isDemo} initialSubmissionId={scopeReview.submissionId}
+          onClose={() => setScopeReview(null)} />
+      )}
     </div>
   )
 }

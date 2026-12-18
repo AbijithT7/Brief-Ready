@@ -22,6 +22,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def gemini_http(monkeypatch: pytest.MonkeyPatch) -> Mock:
     # Exercise the real SDK, replacing its network transport before opening the app.
     monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
+    monkeypatch.setenv("EXTRACTION_FALLBACK_PROVIDER", "")
     monkeypatch.setenv("GEMINI_API_KEY", "offline-test-only")
     monkeypatch.setenv("GEMINI_MODEL", "offline-model")
     monkeypatch.setenv("GOOGLE_GENAI_HTTP_CLIENT", "httpx2")
@@ -41,4 +42,14 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gemini_http: Mock) -> F
 @pytest.fixture
 def client(app: FastAPI) -> Iterator[TestClient]:
     with TestClient(app) as client:
+        authenticate(client)
         yield client
+
+
+def authenticate(client):
+    import secrets
+    credentials = {"email": secrets.token_hex(8) + "@example.test", "password": secrets.token_urlsafe(20)}
+    result = client.post("/api/auth/register", json=credentials)
+    assert result.status_code == 200, result.text
+    client.test_owner = result.json()["owner"]
+    client.headers["Authorization"] = "Bearer " + result.json()["token"]

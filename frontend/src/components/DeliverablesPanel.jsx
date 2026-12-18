@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { ListChecks, Pencil, Plus, Trash2 } from 'lucide-react'
 import { newId } from '../utils/id'
 import { checklistItems, deliverableCategories } from '../utils/review'
+import AcceptanceCriteria from './AcceptanceCriteria'
 import PixelHeading from './PixelHeading'
 import { EmptyState } from './States'
 
@@ -45,7 +46,7 @@ function DeliverableEditor({ label, initialText = '', initialCategory = 'Impleme
   )
 }
 
-export default function DeliverablesPanel({ analysis, notes, busy, changeNotes, generate }) {
+export default function DeliverablesPanel({ analysis, notes, busy, changeNotes, generate, verification }) {
   const [editing, setEditing] = useState(null)
   const tasks = checklistItems(analysis, notes)
   const done = tasks.filter(t => t.completed).length
@@ -193,6 +194,8 @@ export default function DeliverablesPanel({ analysis, notes, busy, changeNotes, 
           />
         </div>
       )}
+
+      {verification && <AcceptanceCriteria analysisId={analysis.analysis_id} tasks={tasks} {...verification} />}
 
       <p className="panel-footnote">
         Draft deliverables come from confirmed requirements awaiting review. Approved items reflect accepted requirements or manual additions; rejected, uncertain, missing, and excluded items are omitted.

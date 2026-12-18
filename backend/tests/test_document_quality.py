@@ -221,6 +221,7 @@ def test_pdf_export_uses_latest_persisted_edits_answers_and_completion(client, a
     a = brief(work, questions=[question("How many projects?", work)])
     a.checklist = generate(a)
     with Session(app.state.engine) as session:
+        a.owner = client.test_owner
         session.add(a)
         session.commit()
         aid, iid, qid = str(a.analysis_id), str(work.id), str(a.questions[0].id)
@@ -246,6 +247,33 @@ def test_pdf_export_uses_latest_persisted_edits_answers_and_completion(client, a
     assert b"/Subtype /Image" in pdf.content and b"/BrandLogo" in pdf.content
     with Session(app.state.engine) as session:
         assert session.get(ExtractedItem, work.id).evidence_quote == quote
+
+
+def test_pdf_export_uses_the_requested_approved_snapshot(client, gemini_http, monkeypatch):
+    from .test_scope_history import baseline, find, message, review, saved_brief
+
+    monkeypatch.setattr("app.services.pdf.load_font", lambda: None)
+    original = "Use Stripe for payments."
+    scope, snapshot = baseline(client, saved_brief(client, gemini_http, (original, "dependency")))
+    replacement = "Replace Stripe with Razorpay."
+    submission = message(client, gemini_http, scope, replacement, [item(replacement, replacement)])
+    assert review(client, scope, submission, find(submission, "replaced"), 1).status_code == 200
+    requirement_id = snapshot["requirements"][0]["id"]
+    assert client.patch(f"/api/items/{requirement_id}", json={"description": "Use PayPal for payments."}).is_success
+
+    endpoint = scope.removesuffix("/scope") + "/export.pdf"
+    historical = client.get(endpoint, params={"scope_version": 1})
+    current = client.get(endpoint)
+    assert historical.status_code == current.status_code == 200
+    assert b"Approved scope version 1" in historical.content
+    assert b"Use Stripe for payments." in historical.content
+    assert b"Razorpay" not in historical.content
+    assert b"Approved scope version 2" in current.content
+    assert b"Use Razorpay for payments." in current.content
+    assert b"Use PayPal" not in current.content
+    assert '-scope-v1.pdf"' in historical.headers["content-disposition"]
+    assert current.content == client.get(endpoint, params={"scope_version": 2}).content
+    assert client.get(endpoint, params={"scope_version": 3}).status_code == 404
 
 
 @pytest.mark.parametrize("provider", ["gemini", "adaption"])

@@ -73,6 +73,7 @@ def adaption_crud_sample(request: httpx.Request) -> httpx.Response:
 @pytest.fixture
 def adaption_http(monkeypatch: pytest.MonkeyPatch) -> Mock:
     monkeypatch.setenv("EXTRACTION_PROVIDER", "adaption")
+    monkeypatch.setenv("EXTRACTION_FALLBACK_PROVIDER", "")
     monkeypatch.setenv("ADAPTION_API_KEY", "offline-adaption-key")
     monkeypatch.setenv("ADAPTION_MODEL", "deepseek-v4-flash")
     reply = Mock(side_effect=adaption_crud_sample)
@@ -88,6 +89,8 @@ def adaption_client(
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database_path.as_posix()}")
     monkeypatch.setenv("CORS_ORIGINS", '["http://localhost:4173"]')
     with TestClient(create_app()) as test_client:
+        from .conftest import authenticate
+        authenticate(test_client)
         yield test_client
 
 
@@ -196,6 +199,36 @@ def test_adaption_request_shares_system_instruction_and_hides_secret(
     assert b"offline-adaption-key" not in req.content + response.content
 
 
+def test_adaption_scope_comparison_uses_the_same_structured_extraction(adaption_http: Mock):
+    source = "Retain the weekly report."
+    approved = {"requirements": [{"id": "report", "description": "Provide a weekly report."}]}
+    _reply(adaption_http, adaption_response({
+        **result([item(source, source)]),
+        "scope_comparisons": [{"quote": source, "previous_id": "report", "classification": "unchanged"}],
+    }))
+    draft = extract_with_provider(source, Settings(), scope_context=approved)
+    assert draft.scope_comparisons[0].previous_id == "report"
+    assert adaption_http.call_count == 1
+    wire = json.loads(adaption_http.call_args.args[0].content)
+    assert json.loads(wire["input"]) == {"source_text": source, "approved_scope": approved}
+    assert "scope_comparisons" in wire["instructions"]
+
+
+def test_adaption_simulator_uses_shared_structured_transport(adaption_http: Mock):
+    from app.schemas.simulation import InterpretationDrafts
+    from app.services.providers import generate_structured
+    from app.services.simulation import INSTRUCTION
+    from .test_simulation import options
+
+    _reply(adaption_http, adaption_response({"interpretations": options()}))
+    payload = json.dumps({"question": "Which design should we use?", "evidence": "Build a modern homepage."})
+    result = generate_structured(payload, INSTRUCTION, InterpretationDrafts, Settings())
+    assert len(result.interpretations) == 2
+    wire = json.loads(adaption_http.call_args.args[0].content)
+    assert wire["input"] == payload and wire["store"] is False
+    assert "interpretations" in wire["instructions"]
+
+
 @pytest.mark.parametrize("payload", [
     "not JSON",
     'Here is the JSON: {"items": [], "suggestions": [], "vague_terms": [], "questions": []}',
@@ -256,8 +289,9 @@ def test_adaption_rejects_empty_incomplete_refused_and_malformed_envelopes(
     (401, 502),
     (403, 502),
     (408, 504),
-    (429, 503),
-    (500, 502),
+    (402, 429),
+    (429, 429),
+    (500, 503),
     (503, 503),
     (504, 504),
     (httpx.ConnectError("private upstream detail"), 503),
@@ -266,6 +300,7 @@ def test_adaption_rejects_empty_incomplete_refused_and_malformed_envelopes(
 def test_adaption_errors_are_mapped_and_sanitized_without_persisting(
     adaption_client: TestClient, adaption_http: Mock, upstream, expected_status: int,
 ):
+    adaption_client.app.state.settings.extraction_retries = 0
     if isinstance(upstream, int):
         _reply(adaption_http, httpx.Response(upstream, json={
             "error": {"code": str(upstream), "message": "private upstream detail"},
@@ -278,6 +313,12 @@ def test_adaption_errors_are_mapped_and_sanitized_without_persisting(
     assert set(response.json()) == {"detail"}
     assert isinstance(response.json()["detail"], str) and response.json()["detail"]
     assert b"private upstream detail" not in response.content
+    if upstream in (402, 429):
+        assert "rate limit or quota" in response.json()["detail"]
+    if upstream == 503:
+        assert "temporarily unavailable" in response.json()["detail"]
+    if isinstance(upstream, httpx.ConnectError):
+        assert "network error" in response.json()["detail"]
     assert adaption_http.call_count == 1
     assert adaption_client.get("/api/analyses").json() == []
 
@@ -348,3 +389,29 @@ def test_unsupported_runtime_provider_returns_503(adaption_client: TestClient, a
     response = submit(adaption_client)
     assert response.status_code == 503
     adaption_http.assert_not_called()
+
+
+def test_adaption_repairs_missing_category_and_swapped_status_without_fabricating_evidence(
+    adaption_client: TestClient, adaption_http: Mock,
+):
+    source = "Please quote for designing and building a booking form for our pet grooming salon."
+    quote = "designing and building a booking form for our pet grooming salon."
+    _reply(adaption_http, adaption_response(result(items=[
+        {"category": "deliverable", "status": "confirmed", "evidence_quote": quote},
+        {"category": "missing", "status": "missing", "missing_detail": "Budget range"},
+        {"category": "missing", "status": "deadline", "missing_detail": "Target delivery date"},
+    ])))
+    response = submit(adaption_client, source)
+    assert response.status_code == 201, response.text
+    data = response.json()
+    assert {row["category"] for row in data["items"]} >= {"deliverable", "budget", "deadline"}
+    assert all(row["category"] != "missing" for row in data["items"])
+    budget = next(row for row in data["items"] if row["category"] == "budget" and row["status"] == "missing")
+    deadline = next(row for row in data["items"] if row["category"] == "deadline" and row["status"] == "missing")
+    for gap in (budget, deadline):
+        assert gap["evidence_quote"] is gap["start_offset"] is gap["end_offset"] is None
+        assert gap["description"] in {"Budget range", "Target delivery date"}
+    confirmed = next(row for row in data["items"] if row["category"] == "deliverable")
+    assert confirmed["status"] == "confirmed" and confirmed["evidence_quote"] == quote
+    assert source[confirmed["start_offset"]:confirmed["end_offset"]] == quote
+    assert any(q["related_item_id"] == budget["id"] and q["priority"] == "P1" for q in data["questions"])
