@@ -16,11 +16,11 @@ function authError(status, register) {
     : 'We couldn’t sign you in. Please try again.'
 }
 
-export default function Login() {
+export default function Login({ initialRegister = false }) {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const { status, login } = useAuth()
-  const [register, setRegister] = useState(false)
+  const [register, setRegister] = useState(initialRegister)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [demo, setDemo] = useState(null)

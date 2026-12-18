@@ -1076,6 +1076,11 @@ export default function MosaicPromptTemplate({
           Brief Library
         </button>
       )}
+      {onOpenWorkspace && (
+        <button type="button" className="mpt-link" onClick={() => { setSheet(false); onOpenWorkspace() }}>
+          Workspace
+        </button>
+      )}
       {!signedIn && (
         <Link className="mpt-link" to="/login" onClick={() => setSheet(false)}>Sign in</Link>
       )}
@@ -1533,10 +1538,10 @@ const MPT_CSS = `
 .mpt-foot-logo .brand-logo-image{width:100%}
 .mpt-mark{width:32px;height:32px;transition:transform .5s cubic-bezier(.16,1,.3,1)}
 .mpt-brand:hover .mpt-mark{transform:rotate(-8deg) scale(1.06)}
-.mpt-links{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;gap:6px;padding:4px;border-radius:14px}
-.mpt-bar-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex:none;margin-left:auto}
+.mpt-links{position:relative;margin-inline:auto;display:flex;gap:4px;padding:4px;border-radius:14px;flex:none}
+.mpt-bar-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex:none}
 .mpt-pill{position:absolute;left:0;top:4px;height:calc(100% - 8px);border-radius:10px;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);transition:transform .55s cubic-bezier(.16,1,.3,1),width .55s cubic-bezier(.16,1,.3,1),opacity .3s ease;pointer-events:none}
-.mpt-link{position:relative;padding:8px 16px;font-size:15.5px;color:rgba(245,245,246,.86);border-radius:10px;transition:color .2s}
+.mpt-link{position:relative;padding:8px 13px;font-size:15px;white-space:nowrap;color:rgba(245,245,246,.86);border-radius:10px;transition:color .2s}
 .mpt-link:hover,.mpt-link[aria-current="true"]{color:#fff}
 .mpt-cta{display:grid;place-items:center;height:40px;padding:0 18px;border-radius:12px;font-size:14.5px;font-weight:560;letter-spacing:-.01em;background:linear-gradient(180deg,#3d3d41,#1c1c20);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 0 0 1px rgba(255,255,255,.08),0 6px 18px rgba(0,0,0,.35);transition:filter .2s,transform .2s}
 .mpt-cta:hover{filter:brightness(1.18)}
@@ -1717,6 +1722,11 @@ const MPT_CSS = `
 .mpt-foot-links :is(a,button){display:inline-flex;align-items:center;min-height:34px;color:var(--mpt-mute);font-size:13.5px}
 .mpt-foot-links :is(a,button):hover{color:#fff;text-decoration:underline;text-underline-offset:3px}
 
+@media (max-width:1120px){
+.mpt-bar{padding:0 18px}
+.mpt-brand-logo{width:clamp(146px,15vw,176px)}
+.mpt-link{padding:7px 10px;font-size:14px}
+}
 @media (max-width:980px){
 .mpt-features-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .mpt-story-card{grid-template-columns:minmax(0,1fr);gap:16px;padding:20px}

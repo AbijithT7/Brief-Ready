@@ -109,6 +109,7 @@ export default function Landing({ setDraft }) {
     accountSlot={isAuthenticated ? <AccountMenu className="account-menu-public" /> : null}
     onPromptChange={() => { if (error) setError('') }}
     onOpenLibrary={() => navigate('/library')}
+    onOpenWorkspace={() => navigate('/workspace')}
     onStop={stop}
     onSubmit={submit}
     onGetStarted={startBrief}

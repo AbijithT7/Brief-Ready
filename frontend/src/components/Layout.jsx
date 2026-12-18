@@ -57,7 +57,7 @@ export default function Layout() {
           <nav ref={navRef} id="primary-nav" className={'main-nav' + (menuOpen ? ' open' : '')} aria-label="Main navigation"
             onClick={event => { if (event.target.closest('a')) setOpenFor(null) }}>
             {!isDemo && <NavLink to="/new" className={({ isActive }) => (isActive ? 'active' : '')}>
-              <PenLine size={15} />{isAuthenticated ? 'New brief' : 'Start a brief'}
+              <PenLine size={15} />New brief
             </NavLink>}
             <NavLink to="/workspace" className={() => (isWorkspacePath ? 'active' : '')}>
               <FolderKanban size={15} />Workspace

@@ -39,7 +39,8 @@ function AppRoutes() {
 
   return (
     <Routes>
-      <Route path="login" element={<Login />} />
+      <Route path="login" element={<Login key="login" />} />
+      <Route path="register" element={<Login key="register" initialRegister />} />
       <Route element={<Layout />}>
         <Route index element={<Landing setDraft={setDraft} />} />
         <Route path="new" element={<ProtectedRoute><NewBrief draft={draft} setDraft={setDraft} /></ProtectedRoute>} />
