@@ -13,6 +13,23 @@ export function Loading({ children = 'Loading brief…' }) {
   return <div className="loading-state" role="status"><LoaderCircle className="spin" size={19} />{children}</div>
 }
 
+export function ProjectListSkeleton({ label }) {
+  return (
+    <div className="dashboard-skeleton" role="status">
+      <span className="sr-only">{label}</span>
+      {[0, 1, 2].map(row => (
+        <div key={row} className="dashboard-skeleton-row" aria-hidden="true">
+          <div className="skeleton-main">
+            <span className="skeleton-line skeleton-title" />
+            <span className="skeleton-line skeleton-meta" />
+          </div>
+          <span className="skeleton-pill" />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function ErrorMessage({ message, retry }) {
   return <div className="error-message" role="alert">
     <CircleAlert size={17} /><span>{message}</span>

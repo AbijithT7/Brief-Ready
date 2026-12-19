@@ -122,6 +122,7 @@ def migrate(engine, *, initialize=False):
         "analyses": {
             "owner": "VARCHAR",
             "request_key": "VARCHAR",
+            "project_type": "VARCHAR NOT NULL DEFAULT 'Website'",
             "created_at": "VARCHAR NOT NULL DEFAULT ''",
             "updated_at": "VARCHAR NOT NULL DEFAULT ''",
             "checklist": "JSON NOT NULL DEFAULT '[]'",

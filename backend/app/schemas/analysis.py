@@ -23,7 +23,7 @@ class AnalysisRequest(BaseModel):
 
     source_text: NonBlankText
     project_name: Annotated[NonBlankText, Field(max_length=200)]
-    project_type: Literal["Website", "Mobile app", "Dashboard", "Internal tool"] | None = None
+    project_type: Literal["Website", "Mobile app", "Dashboard", "Internal tool"] = "Website"
 
 
 class ItemUpdate(BaseModel):
@@ -145,12 +145,18 @@ class ClarificationQuestionResponse(ORMResponse):
 class AnalysisResponse(ORMResponse):
     analysis_id: UUID
     project_name: str
+    project_type: str = "Website"
     created_at: str = ""
     updated_at: str = ""
     checklist: list = Field(default_factory=list)
     items: list[ExtractedItemResponse]
     vague_terms: list[VagueTermResponse]
     questions: list[ClarificationQuestionResponse]
+
+    @field_validator("project_type", mode="before")
+    @classmethod
+    def default_project_type(cls, value):
+        return value or "Website"
 
     @field_validator("questions")
     @classmethod

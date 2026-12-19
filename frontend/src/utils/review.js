@@ -5,6 +5,21 @@ export const classifications = {
   suggested: 'Suggested',
 }
 
+export function orderedRequirements(items, filter = 'all') {
+  return Object.keys(classifications)
+    .filter(key => filter === 'all' || filter === key)
+    .flatMap(key => items.filter(item => item.status === key))
+}
+
+export function nextPendingRequirement(items, reviewedId, filter) {
+  const ordered = orderedRequirements(items)
+  const current = ordered.findIndex(item => item.id === reviewedId)
+  const start = current + 1
+  const pending = [...ordered.slice(start), ...ordered.slice(0, start)]
+    .filter(item => item.id !== reviewedId && item.user_status === 'pending')
+  return pending.find(item => item.status === filter) ?? pending[0]
+}
+
 export const priorities = {
   P1: 'Critical blockers',
   P2: 'Timeline and scheduling',
@@ -275,8 +290,16 @@ export function checklistMarkdown(analysis, notes, heading = 'Deliverables check
 }
 
 export function demoMarkdown(analysis, notes) {
-  const lines = [`# ${analysis.project_name}`, '', analysis.demo_kind === 'example'
-    ? '> Example brief based on authored mock data.' : '> Custom draft. This request has not been analysed.', '']
+  const lines = [
+    `# ${analysis.project_name}`,
+    '',
+    `Project type: ${analysis.project_type || 'Website'}`,
+    '',
+    analysis.demo_kind === 'example'
+      ? '> Example brief based on authored mock data.'
+      : '> Custom draft. This request has not been analysed.',
+    '',
+  ]
   const accepted = analysis.items.filter(item => item.user_status === 'accepted')
   if (!accepted.length) lines.push('## Requirements', '', 'No requirements accepted yet.', '')
   for (const [status, label] of Object.entries(classifications)) {

@@ -169,8 +169,13 @@ def build_extraction_input(source: str, scope_context: dict | None = None, proje
 
 
 PROJECT_TYPE_INSTRUCTION = (
-    "\nThe optional project_type is a user-selected category to help interpret technical context. "
-    "Use source_text for all client requirements and evidence."
+    "\nThe optional project_type is user-selected context describing the kind of product the "
+    "conversation concerns (Website, Mobile app, Dashboard, or Internal tool). Use it only to "
+    "interpret platform-specific terminology and technical context in source_text. Never treat "
+    "project_type itself as a client requirement, feature, platform commitment, missing gap or "
+    "evidence, and never invent requirements, platform details, features or missing information "
+    "from it. Every extracted item, quote and status must still be grounded in source_text; if "
+    "source_text is silent about the platform or a technical detail, do not add it."
 )
 
 

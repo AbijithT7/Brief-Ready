@@ -1,8 +1,9 @@
 ﻿import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import AccountMenu from '../components/AccountMenu'
+import BrieflyChat from '../components/BrieflyChat'
 import MosaicPromptTemplate from '../components/MosaicPromptTemplate.tsx'
+import { useBriefly } from '../context/BrieflyContext'
 import { EXAMPLE_ID, EXAMPLE_NAME, EXAMPLE_SOURCE, isExampleSource } from '../data/example'
 import { createAnalysis, mockMode } from '../services/api'
 
@@ -11,11 +12,29 @@ const MIN_ANALYSIS_MS = 1800
 export default function Landing({ setDraft }) {
   const navigate = useNavigate()
   const { isAuthenticated, isDemo, isLoading } = useAuth()
+  const { setMood, setStatusNote, setPageContext } = useBriefly()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const submission = useRef(null)
 
   useEffect(() => () => submission.current?.abort(), [])
+
+  useEffect(() => {
+    setPageContext({ page: 'landing', activeSection: '', analysis: null, jumpHandlers: null })
+  }, [setPageContext])
+
+  useEffect(() => {
+    if (pending) {
+      setMood('analysing')
+      setStatusNote('Analysing client message…')
+    } else if (error) {
+      setMood('confused')
+      setStatusNote('Couldn’t finish analysis')
+    } else {
+      setMood('welcome')
+      setStatusNote('')
+    }
+  }, [pending, error, setMood, setStatusNote])
 
   function saveDraft({ prompt, projectName, platform }) {
     setDraft(current => ({
@@ -93,26 +112,27 @@ export default function Landing({ setDraft }) {
 
   const submitLabel = prompt => mockMode && prompt.trim() && !isExampleSource(prompt) ? 'Open draft' : 'Analyse request'
 
-  return <MosaicPromptTemplate
-    brand="BriefReady"
-    headline={["From client message", "to project brief."]}
-    accent="ice"
-    height="100svh"
-    footerNote={mockMode ? "Client messages in. Clear briefs out. Demo mode." : "Client messages in. Clear briefs out."}
-    example={{ projectName: EXAMPLE_NAME, source: EXAMPLE_SOURCE }}
-    exampleHref={`/analyses/${EXAMPLE_ID}`}
-    submitLabel={submitLabel}
-    pending={pending}
-    error={error}
-    signedIn={isAuthenticated || isLoading}
-    startLabel={isDemo ? 'Explore demo' : 'Start a brief'}
-    accountSlot={isAuthenticated ? <AccountMenu className="account-menu-public" /> : null}
-    onPromptChange={() => { if (error) setError('') }}
-    onOpenLibrary={() => navigate('/library')}
-    onOpenWorkspace={() => navigate('/workspace')}
-    onStop={stop}
-    onSubmit={submit}
-    onGetStarted={startBrief}
-    onPlanSelect={chooseStage}
-  />
+  return <>
+    <MosaicPromptTemplate
+      headline={["From client message", "to project brief."]}
+      accent="ice"
+      height="calc(100svh - var(--global-header-height))"
+      footerNote={mockMode ? "Client messages in. Clear briefs out. Demo mode." : "Client messages in. Clear briefs out."}
+      example={{ projectName: EXAMPLE_NAME, source: EXAMPLE_SOURCE }}
+      exampleHref={`/analyses/${EXAMPLE_ID}`}
+      submitLabel={submitLabel}
+      pending={pending}
+      error={error}
+      signedIn={isAuthenticated}
+      sessionLoading={isLoading}
+      startLabel={isDemo ? 'Explore demo' : 'Start a Brief'}
+      onPromptChange={() => { if (error) setError('') }}
+      onOpenWorkspace={() => navigate('/workspace')}
+      onStop={stop}
+      onSubmit={submit}
+      onGetStarted={startBrief}
+      onPlanSelect={chooseStage}
+    />
+    <BrieflyChat variant="landing" />
+  </>
 }

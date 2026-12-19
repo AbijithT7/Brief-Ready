@@ -93,10 +93,19 @@ def get_analysis(analysis_id: UUID, session: SessionDep) -> Analysis:
     responses={**_NOT_FOUND, 200: {"content": {"text/markdown": {"schema": {"type": "string"}}}}},
 )
 def export_analysis(analysis_id: UUID, session: SessionDep) -> Response:
+    from ..services.definition_of_done import list_criteria
+    from ..services.scope_history import latest
+
     analysis = analyses.get_analysis(session, analysis_id)
     if analysis is None:
         raise HTTPException(status_code=404, detail="Analysis not found.")
-    markdown = render_markdown(AnalysisResponse.model_validate(analysis))
+    snapshot = latest(session, analysis_id)
+    criteria = list_criteria(session, analysis_id, None, None, 200, 0)
+    markdown = render_markdown(
+        AnalysisResponse.model_validate(analysis),
+        snapshot=snapshot,
+        criteria=criteria,
+    )
     return Response(content=markdown, media_type="text/markdown")
 
 

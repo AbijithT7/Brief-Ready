@@ -164,6 +164,7 @@ def submit(session, analysis_id, source_text, settings, rate_limit):
         raise ScopeError(404, "Analysis not found.")
     targets = impact_targets(analysis, baseline)
     project_name = analysis.project_name
+    project_type = analysis.project_type or "Website"
     # The external provider call does not hold a DB transaction or project lock.
     session.rollback()
     rate_limit()
@@ -177,8 +178,10 @@ def submit(session, analysis_id, source_text, settings, rate_limit):
             {key: row[key] for key in ("id", "kind", "description")}
             for row in targets.values() if row["id"].startswith(("deliverable:", "decision:"))
         ],
-    })
-    extracted = build_analysis(AnalysisRequest(project_name=project_name, source_text=source_text), draft)
+    }, project_type=project_type)
+    extracted = build_analysis(AnalysisRequest(
+        project_name=project_name, source_text=source_text, project_type=project_type,
+    ), draft)
     submission_id = uuid4()
     changes = compare(baseline, extracted, submission_id, getattr(draft, "scope_comparisons", ()), targets)
     with session.begin():

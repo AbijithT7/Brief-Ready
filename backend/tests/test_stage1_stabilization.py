@@ -337,7 +337,8 @@ def test_p03_migration_cleans_legacy_clarification_magic_strings(tmp_path):
         assert i1 == ("Build a gallery.", None)
         assert i2 == ("Add search.", "Add instant search.")
         cols = {c["name"] for c in inspect(conn).get_columns("analyses")}
-        assert {"dismissed_deliverables", "checklist_initialized"}.issubset(cols)
+        assert {"dismissed_deliverables", "checklist_initialized", "project_type"}.issubset(cols)
+        assert conn.execute(text("SELECT project_type FROM analyses WHERE analysis_id = :aid"), {"aid": aid}).scalar_one() == "Website"
     engine.dispose()
 
 

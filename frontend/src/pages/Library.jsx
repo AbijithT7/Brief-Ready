@@ -1,9 +1,12 @@
-import { useState } from 'react'
-import { ArrowUpRight, BookOpen, LockKeyhole } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ArrowUpRight, BookOpen, LockKeyhole, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import AuthSessionState from '../auth/AuthSessionState'
+import HoldConfirmButton from '../components/HoldConfirmButton'
 import PixelHeading from '../components/PixelHeading'
-import { EmptyState, ErrorMessage, Loading } from '../components/States'
+import ReviewProgress from '../components/ReviewProgress'
+import { EmptyState, ErrorMessage, ProjectListSkeleton } from '../components/States'
 import { EXAMPLE_ID, EXAMPLE_NAME } from '../data/example'
 import { useResource } from '../hooks/useResource'
 import { deleteAnalysis, listAnalyses, mockMode, updateProject } from '../services/api'
@@ -78,6 +81,8 @@ function SavedLibrary() {
   const { isDemo } = useAuth()
   const { data, loading, error, retry } = useResource(listAnalyses)
   const [search, setSearch] = useState('')
+  const searchField = useRef(null)
+  const [statusFilter, setStatusFilter] = useState('all')
   const [sort, setSort] = useState('updated')
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
@@ -102,9 +107,27 @@ function SavedLibrary() {
     }
   }
 
+  const allBriefs = data || []
+  const counts = allBriefs.reduce((acc, b) => {
+    const items = b.items || []
+    const reviewed = items.filter(i => i.user_status !== 'pending').length
+    acc.all += 1
+    if (items.length === 0) acc.drafts += 1
+    else if (reviewed === items.length) acc.reviewed += 1
+    else acc.needsReview += 1
+    return acc
+  }, { all: 0, needsReview: 0, reviewed: 0, drafts: 0 })
+
   const query = search.trim().toLowerCase()
-  const rows = (data || [])
-    .filter(b => b.project_name.toLowerCase().includes(query))
+  const rows = allBriefs
+    .filter(b => {
+      if (query && !b.project_name.toLowerCase().includes(query)) return false
+      if (statusFilter === 'all') return true
+      const items = b.items || []
+      const reviewed = items.filter(i => i.user_status !== 'pending').length
+      const stateKey = items.length === 0 ? 'draft' : reviewed === items.length ? 'reviewed' : 'needs-review'
+      return stateKey === statusFilter
+    })
     .sort((a, b) => {
       if (sort === 'name') return a.project_name.localeCompare(b.project_name)
       const key = sort === 'created' ? 'created_at' : 'updated_at'
@@ -134,12 +157,14 @@ function SavedLibrary() {
       <div className="library-tools">
         <label className="field">
           <span>Search briefs</span>
-          <input
+          <span className="library-search-control" data-filled={Boolean(search)}><input
+            ref={searchField}
             type="search"
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Filter by project name"
-          />
+          />{search && <button type="button" className="square-button quiet" aria-label="Clear brief search"
+            onClick={() => { setSearch(''); searchField.current?.focus() }}><X size={16} aria-hidden="true" /></button>}</span>
         </label>
         <label className="field">
           <span>Sort by</span>
@@ -151,22 +176,49 @@ function SavedLibrary() {
         </label>
       </div>
 
+      {allBriefs.length > 0 && (
+        <div className="dashboard-filters library-filters" role="group" aria-label="Filter saved briefs">
+          {[
+            ['all', 'All', counts.all],
+            ['needs-review', 'Needs review', counts.needsReview],
+            ['reviewed', 'Reviewed', counts.reviewed],
+            ['draft', 'Drafts', counts.drafts],
+          ].map(([key, label, count]) => (
+            <button
+              key={key}
+              type="button"
+              className="dashboard-filter-pill"
+              aria-pressed={statusFilter === key}
+              onClick={() => setStatusFilter(key)}
+            >
+              <span>{label}</span>
+              <span className="dashboard-pill-count">{count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {rows.length > 0 && <div className="library-bulk-tools">
-        <label><input type="checkbox" checked={rows.every(row => selected.includes(row.analysis_id))} onChange={e => setSelected(e.target.checked ? rows.map(row => row.analysis_id) : [])} /> Select all shown</label>
-        <span>{selected.length} selected</span>
-        <button type="button" className="button secondary small" disabled={!selected.length || busy} onClick={() => setConfirmBulk(true)}>Delete selected</button>
-        <button type="button" className="button secondary small" disabled={busy} onClick={() => { setSelected((data || []).map(row => row.analysis_id)); setConfirmBulk(true) }}>Delete all</button>
+        <label><input type="checkbox" className="tap-squash" checked={rows.every(row => selected.includes(row.analysis_id))} onChange={e => setSelected(e.target.checked ? rows.map(row => row.analysis_id) : [])} /> Select all shown</label>
+        {selected.length > 0 && <span role="status">{selected.length} selected</span>}
+        <button type="button" className="button destructive small" disabled={!selected.length || busy} onClick={() => setConfirmBulk(true)}>Delete selected</button>
+        <button type="button" className="button destructive small" disabled={busy} onClick={() => { setSelected((data || []).map(row => row.analysis_id)); setConfirmBulk(true) }}>Delete all</button>
       </div>}
       {confirmBulk && <section className="panel delete-confirm" role="alertdialog" aria-label="Confirm permanent deletion">
         <p>Permanently delete {selected.length} selected brief{selected.length === 1 ? '' : 's'} and all saved review data? This cannot be undone.</p>
-        <div className="inline-actions"><button type="button" className="button primary small" disabled={busy || !selected.length} onClick={() => deleteMany([...selected])}>Delete permanently</button><button type="button" className="button secondary small" disabled={busy} onClick={() => setConfirmBulk(false)}>Cancel</button></div>
+        <p className="small-text" id="bulk-delete-hint">Press and hold to delete, or activate with Enter or Space.</p>
+        <div className="inline-actions">
+          <HoldConfirmButton disabled={busy || !selected.length} describedBy="bulk-delete-hint"
+            onConfirm={() => deleteMany([...selected])}>Delete permanently</HoldConfirmButton>
+          <button type="button" className="button secondary small" disabled={busy} onClick={() => setConfirmBulk(false)}>Cancel</button>
+        </div>
       </section>}
 
       {(error || failure) && <ErrorMessage message={error || failure} retry={retry} />}
 
-      <section className="panel library-panel">
+      <section className="panel library-panel motion-handoff" data-loading={loading}>
         {loading ? (
-          <Loading>Loading saved briefs…</Loading>
+          <ProjectListSkeleton label="Loading saved briefs…" />
         ) : rows.length ? (
           rows.map(brief => {
             const items = brief.items || []
@@ -178,6 +230,7 @@ function SavedLibrary() {
                 : reviewed > 0
                   ? 'In review'
                   : 'Awaiting review'
+            const tone = items.length === 0 ? 'muted' : reviewed === items.length ? 'done' : reviewed > 0 ? 'active' : 'pending'
             return (
               <article className="library-row" key={brief.analysis_id}>
                 <div className="flex-1 min-w-0">
@@ -190,7 +243,7 @@ function SavedLibrary() {
                         mutate(() => updateProject(brief.analysis_id, { project_name: name.trim() }))
                       }}
                     >
-                      <label className="field">
+        <label className="field">
                         <span>Project name</span>
                         <input
                           autoFocus
@@ -210,12 +263,17 @@ function SavedLibrary() {
                       </div>
                     </form>
                   ) : (
-                    <h2>
-                      <Link to={`/analyses/${brief.analysis_id}`}>{brief.project_name}</Link>
-                    </h2>
+                    <div className="workspace-row-head">
+                      <h2>
+                        <Link to={`/analyses/${brief.analysis_id}`}>{brief.project_name}</Link>
+                      </h2>
+                      <span className="project-status-badge" data-tone={tone}>{reviewLabel}</span>
+                    </div>
                   )}
-                  {(formatDate(brief.created_at) || formatDate(brief.updated_at)) && <p>{formatDate(brief.created_at) && <>Created {formatDate(brief.created_at)}</>}{formatDate(brief.created_at) && formatDate(brief.updated_at) && ' · '}{formatDate(brief.updated_at) && <>Updated {formatDate(brief.updated_at)}</>}</p>}
-                  <p>{reviewLabel} · {reviewed}/{items.length} requirements</p>
+                  <div className="dashboard-row-metrics library-row-metrics">
+                    <ReviewProgress reviewed={reviewed} total={items.length} />
+                    {brief.updated_at || brief.created_at ? <span>Updated {formatDate(brief.updated_at || brief.created_at)}</span> : null}
+                  </div>
                   {deleting === brief.analysis_id && (
                     <div className="delete-confirm" role="alert">
                       <p>
@@ -224,7 +282,7 @@ function SavedLibrary() {
                       <div className="inline-actions">
                         <button
                           type="button"
-                          className="button primary small"
+                          className="button destructive small"
                           disabled={busy}
                           onClick={() => mutate(() => deleteAnalysis(brief.analysis_id))}
                         >
@@ -251,7 +309,7 @@ function SavedLibrary() {
                   </button>
                   <button
                     type="button"
-                    className="button secondary small"
+                    className="button destructive small"
                     disabled={busy}
                     onClick={() => { setEditing(null); setDeleting(brief.analysis_id) }}
                   >
@@ -263,10 +321,14 @@ function SavedLibrary() {
           })
         ) : (
           <EmptyState
-            title={search.trim() ? 'No matching briefs' : 'Your library is empty'}
-            action={!search.trim() ? <Link to="/new" className="button primary">Start with a message</Link> : null}
+            title={search.trim() || statusFilter !== 'all' ? 'No matching briefs' : 'Your library is empty'}
+            action={search.trim() || statusFilter !== 'all'
+              ? <button type="button" className="button secondary" onClick={() => { setSearch(''); setStatusFilter('all') }}>Clear filters</button>
+              : <Link to="/new" className="button primary">Start with a message</Link>}
           >
-            {search.trim() ? 'Try a different project name.' : 'Start with a client message to create your first brief.'}
+            {search.trim() || statusFilter !== 'all'
+              ? 'Try a different project name or clear filters.'
+              : 'Start with a client message to create your first brief.'}
           </EmptyState>
         )}
       </section>
@@ -283,11 +345,11 @@ export default function Library() {
   const { status, isAuthenticated, user, refresh } = useAuth()
   if (mockMode) return <SavedLibrary />
   if (status === 'loading') {
-    return <div className="panel"><Loading>Restoring your session…</Loading></div>
+    return <AuthSessionState loading />
   }
   if (status === 'unavailable') {
     return <>
-      <ErrorMessage message="Your saved projects are unavailable until we can verify your session." retry={refresh} />
+      <AuthSessionState message="Your saved projects are unavailable until we can verify your session." retry={refresh} />
       <PublicLibrary />
     </>
   }

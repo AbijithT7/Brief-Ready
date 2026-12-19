@@ -123,6 +123,7 @@ def test_partial_revision_with_confirmed_and_suggested_impacts(client, gemini_ht
     wire = json.loads(gemini_http.call_args.args[0].content)
     payload = json.loads(wire["contents"][0]["parts"][0]["text"])
     assert payload["source_text"] == source and payload["approved_scope"]["requirements"]
+    assert payload["project_type"] == "Website"
     changed = find(submission, "modified")
     assert changed["proposed_requirement"]["description"] == wording
     assert changed["new_source_quote"] == source

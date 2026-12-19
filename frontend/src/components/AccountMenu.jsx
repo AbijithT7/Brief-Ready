@@ -1,47 +1,67 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChevronDown, FolderKanban, Library, LogOut, Settings, UserRound } from 'lucide-react'
-import { Link, useNavigate } from 'react-router-dom'
+import { ChevronDown, CircleAlert, FolderKanban, Library, LoaderCircle, LogOut, Settings } from 'lucide-react'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { useMenuViewport } from '../hooks/useMenuViewport'
+import '../styles/account.css'
 
-function initialsFor(user) {
+export function AccountAvatar({ user }) {
   const source = (user?.email || '').split('@')[0].replace(/[^a-zA-Z0-9]+/g, ' ').trim()
-  if (!source) return 'BR'
-  const parts = source.split(/\s+/).filter(Boolean)
-  if (parts.length > 1) return (parts[0][0] + parts[1][0]).toUpperCase()
-  return source.slice(0, 2).toUpperCase()
+  const parts = source.split(/\s+/)
+  const initials = parts.length > 1 ? parts[0][0] + parts[1][0] : source.slice(0, 2)
+  return <span className="account-avatar" aria-hidden="true">{initials.toUpperCase() || 'BR'}</span>
 }
 
 export default function AccountMenu({ className = '' }) {
   const { user, isDemo, logout } = useAuth()
-  const [open, setOpen] = useState(false)
+  const { key } = useLocation()
+  const navigate = useNavigate()
+  const [menu, setMenu] = useState({ key, open: false })
+  const open = menu.key === key && menu.open
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const rootRef = useRef(null)
   const buttonRef = useRef(null)
+  const dropdownRef = useRef(null)
   const focusEnd = useRef(false)
   const menuId = useId()
-  const navigate = useNavigate()
+  useMenuViewport(open, buttonRef, dropdownRef)
+
+  if (menu.key !== key) setMenu({ key, open: false })
+
+  function setOpen(next) { setMenu({ key, open: next }) }
 
   useEffect(() => {
     if (!open) return
     const onPointerDown = event => {
-      if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false)
+      if (!rootRef.current?.contains(event.target)) setMenu({ key, open: false })
     }
     const items = rootRef.current?.querySelectorAll('[role="menuitem"]')
-    items?.[focusEnd.current ? items.length - 1 : 0]?.focus()
+    if (items?.length) items[focusEnd.current ? items.length - 1 : 0].focus()
     document.addEventListener('pointerdown', onPointerDown)
     return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [open])
+  }, [key, open])
 
   if (!user) return null
 
+  function closeAndFocus() {
+    setOpen(false)
+    buttonRef.current?.focus()
+  }
+
   function handleKeys(event) {
+    if (!open) return
     if (event.key === 'Escape') {
       event.preventDefault()
-      setOpen(false)
-      buttonRef.current?.focus()
+      closeAndFocus()
       return
     }
+    if (event.key === 'Tab') {
+      // Let the browser continue in the header's tab order from the trigger.
+      closeAndFocus()
+      return
+    }
+    if (event.target === buttonRef.current) return
     const items = [...rootRef.current.querySelectorAll('[role="menuitem"]')]
     const current = items.indexOf(document.activeElement)
     const destinations = {
@@ -55,12 +75,24 @@ export default function AccountMenu({ className = '' }) {
     items[destinations[event.key]]?.focus()
   }
 
+  function openFromArrow(event) {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    event.preventDefault()
+    focusEnd.current = event.key === 'ArrowUp'
+    if (!open) {
+      setOpen(true)
+      return
+    }
+    const items = rootRef.current.querySelectorAll('[role="menuitem"]')
+    items[focusEnd.current ? items.length - 1 : 0]?.focus()
+  }
+
   async function signOut() {
     if (busy) return
     setBusy(true)
     setError('')
     try {
-      if (await logout()) navigate('/login', { replace: true })
+      if (await logout()) navigate('/login', { replace: true, state: { signedOut: true } })
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -69,55 +101,45 @@ export default function AccountMenu({ className = '' }) {
   }
 
   const label = isDemo ? 'Demo' : 'Personal'
-
   return (
-    <div className={'account-menu ' + className} ref={rootRef}
+    <div className={`account-menu ${className}`} ref={rootRef} onKeyDown={handleKeys}
       onBlur={event => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
       }}>
-      <button
-        ref={buttonRef}
-        type="button"
-        className="account-trigger"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={menuId}
+      <button ref={buttonRef} type="button" className="account-trigger"
+        aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
         aria-label={`Account menu (${label})`}
-        onClick={() => { focusEnd.current = false; setOpen(value => !value) }}
-        onKeyDown={event => {
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault()
-            focusEnd.current = event.key === 'ArrowUp'
-            setOpen(true)
-          }
-        }}
-      >
-        <span className="account-avatar" aria-hidden="true">{initialsFor(user)}</span>
-        <ChevronDown size={13} className="account-chevron" aria-hidden="true" />
+        onClick={() => { focusEnd.current = false; setOpen(!open) }}
+        onKeyDown={openFromArrow}>
+        <AccountAvatar user={user} />
+        <ChevronDown size={14} className="account-chevron" aria-hidden="true" />
       </button>
       {open && (
-        <div id={menuId} className="account-dropdown" role="menu" aria-label="Account menu" onKeyDown={handleKeys}>
+        <div className="account-dropdown" ref={dropdownRef}>
           <div className="account-summary">
-            <span className="account-email">{user.email || (isDemo ? 'Demo account' : 'Personal account')}</span>
-            <span className={'account-badge' + (isDemo ? ' demo' : '')}>{label}</span>
+            <AccountAvatar user={user} />
+            <div>
+              <span className="account-email">{user.email || `${label} account`}</span>
+              <span className={`account-badge${isDemo ? ' demo' : ''}`}>{label} account</span>
+            </div>
           </div>
-          <Link role="menuitem" tabIndex={-1} className="account-item" to="/workspace" onClick={() => setOpen(false)}>
-            <FolderKanban size={15} />My Workspace
-          </Link>
-          <Link role="menuitem" tabIndex={-1} className="account-item" to="/library" onClick={() => setOpen(false)}>
-            <Library size={15} />My Projects
-          </Link>
-          <Link role="menuitem" tabIndex={-1} className="account-item" to="/account" onClick={() => setOpen(false)}>
-            <Settings size={15} />Account Settings
-          </Link>
-          <div className="account-type-row" role="note" aria-label={`Account type: ${label}`}>
-            <UserRound size={15} /><span>Account type: <strong>{label}</strong></span>
+          <div id={menuId} className="account-menu-items" role="menu" aria-label="Account menu">
+            <NavLink role="menuitem" tabIndex={-1} className="account-item" to="/workspace" onClick={closeAndFocus}>
+              <FolderKanban size={16} aria-hidden="true" />My Workspace
+            </NavLink>
+            <NavLink role="menuitem" tabIndex={-1} className="account-item" to="/library" onClick={closeAndFocus}>
+              <Library size={16} aria-hidden="true" />My Projects
+            </NavLink>
+            <NavLink role="menuitem" tabIndex={-1} className="account-item" to="/account" onClick={closeAndFocus}>
+              <Settings size={16} aria-hidden="true" />Account Settings
+            </NavLink>
+            <div className="account-separator" role="separator" />
+            <button role="menuitem" tabIndex={-1} type="button" aria-disabled={busy} className="account-item account-signout" onClick={signOut}>
+              {busy ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <LogOut size={16} aria-hidden="true" />}
+              {busy ? 'Signing out…' : 'Sign out'}
+            </button>
           </div>
-          <div className="account-separator" role="separator" />
-          {error && <p className="account-error" role="alert">{error}</p>}
-          <button role="menuitem" tabIndex={-1} type="button" aria-disabled={busy} className="account-item account-signout" onClick={signOut}>
-            <LogOut size={15} />{busy ? 'Signing out…' : 'Sign out'}
-          </button>
+          {error && <p className="account-error" role="alert"><CircleAlert size={16} aria-hidden="true" />{error}</p>}
         </div>
       )}
     </div>

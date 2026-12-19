@@ -2,6 +2,7 @@ import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import BriefComposer from '../components/BriefComposer'
+import BrieflyCallout from '../components/BrieflyCallout'
 import PixelHeading from '../components/PixelHeading'
 import { EXAMPLE_ID } from '../data/example'
 
@@ -32,7 +33,11 @@ export default function NewBrief({ draft, setDraft }) {
           </div>
         </section>
       ) : (
-        <BriefComposer draft={draft} setDraft={setDraft} autoFocusField />
+        <>
+          <BriefComposer draft={draft} setDraft={setDraft} autoFocusField />
+          <BrieflyCallout compact mood="speaking" title="Check your message with Abira"
+            body="Ask what details might be missing before you analyse the request." />
+        </>
       )}
     </div>
   )

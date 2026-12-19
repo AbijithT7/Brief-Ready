@@ -1,19 +1,19 @@
 import { useState } from 'react'
-import { ArrowUpRight, ChevronDown, ChevronRight, Layers3, Pencil, Quote } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, CheckCircle2, ChevronDown, ChevronRight, Layers3, Pencil, Quote } from 'lucide-react'
 import { classifications } from '../utils/review'
 import PixelHeading from './PixelHeading'
 import { DecisionButtons, ReviewStatus, TextEditor } from './ReviewControls'
 import { EmptyState } from './States'
 
-function RequirementCard({ item, original, clarifications, selected, select, busy, save, showEvidence, linked }) {
+function RequirementCard({ item, original, clarifications, selected, select, guided, accepted, busy, save, showEvidence, linked }) {
   const [editing, setEditing] = useState(false)
   return (
-    <article className={'requirement-card ' + (selected ? 'selected' : '')} id={'item-' + item.id}>
+    <article className={'requirement-card ' + (selected ? 'selected' : '')} id={'item-' + item.id} data-guided={guided || undefined}>
       <button type="button" className="requirement-toggle" onClick={select} aria-expanded={selected} aria-controls={'detail-' + item.id}>
         <span className="item-summary">
           <span className="item-meta">
             <span className="category-name">{item.category.replaceAll('_', ' ')}</span>
-            <ReviewStatus value={item.user_status} />
+            <span className={accepted ? 'requirement-accepted' : undefined}><ReviewStatus value={item.user_status} /></span>
           </span>
           <span className="item-description">{item.description}</span>
         </span>
@@ -47,7 +47,7 @@ function RequirementCard({ item, original, clarifications, selected, select, bus
               )}
               {item.evidence_quote ? (
                 <div className="evidence-quote">
-                  <div><Quote size={15} /><q>{item.evidence_quote}</q></div>
+                  <div><Quote size={15} /><span><strong>Client evidence</strong><q>{item.evidence_quote}</q></span></div>
                   {linked ? (
                     <button type="button" className="text-button" onClick={showEvidence}>
                       View evidence <ArrowUpRight size={14} />
@@ -77,19 +77,45 @@ function RequirementCard({ item, original, clarifications, selected, select, bus
   )
 }
 
-export default function RequirementsPanel({ analysis, notes, filter, onFilter, selectedId, onSelect, busy, save, showEvidence, linked, exampleLink }) {
+export default function RequirementsPanel({
+  analysis, notes, filter, onFilter, selectedId, onSelect, guidedId, acceptedId, reviewed,
+  onNextSection, nextSectionLabel, busy, save, showEvidence, linked, exampleLink,
+}) {
   const items = analysis.items
+  const complete = items.length > 0 && reviewed === items.length
   return (
-    <section className="panel findings-panel" aria-labelledby="requirements-title">
+    <section className="panel findings-panel" aria-labelledby="requirements-title" data-tour="requirements">
       <div className="panel-heading">
         <div className="icon-heading">
           <span className="icon-tile"><Layers3 size={18} /></span>
-          <h2 id="requirements-title"><PixelHeading>Requirements</PixelHeading></h2>
+          <div>
+            <h2 id="requirements-title"><PixelHeading>Requirements</PixelHeading></h2>
+            <p className="workspace-heading-note">Review each requirement against the client’s wording.</p>
+          </div>
         </div>
         <span className="count">{items.length}</span>
       </div>
       {items.length ? (
         <>
+          <div className="requirement-progress" data-complete={complete}>
+            <div className="requirement-progress-summary" role="status" aria-atomic="true">
+              <div>
+                {complete && <CheckCircle2 size={17} aria-hidden="true" />}
+                <strong>{complete ? 'All requirements reviewed!' : `Reviewing ${reviewed + 1} of ${items.length}`}</strong>
+              </div>
+              <span>{reviewed}/{items.length} reviewed</span>
+              {acceptedId && items.some(item => item.id === acceptedId && item.user_status === 'accepted') && (
+                <span className="sr-only" key={acceptedId}>Requirement accepted.</span>
+              )}
+            </div>
+            <div className="requirement-progress-track" role="progressbar" aria-label="Requirements reviewed"
+              aria-valuemin={0} aria-valuemax={items.length} aria-valuenow={reviewed}>
+              <span style={{ width: `${reviewed / items.length * 100}%` }} />
+            </div>
+            {complete && <button type="button" className="button secondary small" onClick={onNextSection}>
+              {nextSectionLabel}<ArrowRight size={15} aria-hidden="true" />
+            </button>}
+          </div>
           <div className="filter-row">
             <label htmlFor="class-filter">AI classification</label>
             <select id="class-filter" value={filter} onChange={e => onFilter(e.target.value)}>
@@ -125,6 +151,8 @@ export default function RequirementsPanel({ analysis, notes, filter, onFilter, s
                             original={item.original_description ?? notes.originals[item.id]}
                             clarifications={clarifications}
                             selected={selectedId === item.id}
+                            guided={guidedId === item.id}
+                            accepted={acceptedId === item.id && item.user_status === 'accepted'}
                             select={() => onSelect(item.id)}
                             busy={busy}
                             linked={linked}

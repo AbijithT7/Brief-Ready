@@ -48,6 +48,7 @@ function DeliverableEditor({ label, initialText = '', initialCategory = 'Impleme
 
 export default function DeliverablesPanel({ analysis, notes, busy, changeNotes, generate, verification }) {
   const [editing, setEditing] = useState(null)
+  const [generating, setGenerating] = useState(false)
   const tasks = checklistItems(analysis, notes)
   const done = tasks.filter(t => t.completed).length
   const draftCount = tasks.filter(t => t.status === 'draft').length
@@ -64,12 +65,29 @@ export default function DeliverablesPanel({ analysis, notes, busy, changeNotes, 
     if (saved) setEditing(null)
   }
 
+  async function generateChecklist() {
+    setGenerating(true)
+    try {
+      await generate()
+    } finally {
+      setGenerating(false)
+    }
+  }
+
   return (
-    <section className="panel" aria-labelledby="deliverables-title">
+    <section className="panel workspace-deliverables" aria-labelledby="deliverables-title" data-tour="definition-of-done">
       <div className="panel-heading">
         <div className="icon-heading">
           <span className="icon-tile"><ListChecks size={18} /></span>
-          <h2 id="deliverables-title"><PixelHeading>Deliverables</PixelHeading></h2>
+          <div>
+            <h2 id="deliverables-title" tabIndex={-1}><PixelHeading>Deliverables</PixelHeading></h2>
+            {verification && <a className="text-button workspace-verification-link" href="#acceptance-criteria" onClick={event => {
+              event.preventDefault()
+              const section = document.getElementById('acceptance-criteria')
+              section?.focus({ preventScroll: true })
+              section?.scrollIntoView({ block: 'start' })
+            }}>Go to Definition of Done</a>}
+          </div>
         </div>
         <span className="count">{tasks.length}</span>
       </div>
@@ -82,8 +100,9 @@ export default function DeliverablesPanel({ analysis, notes, busy, changeNotes, 
           )}
         </span>
         <div className="inline-actions">
-          <button type="button" className="button secondary small" disabled={busy} onClick={generate}>
-            Generate from approvals
+          <button type="button" className="button secondary small" disabled={busy} onClick={generateChecklist}
+            data-progress aria-busy={generating}>
+            {generating ? 'Generating deliverables…' : 'Generate from approvals'}
           </button>
           <button
             type="button"
@@ -99,6 +118,19 @@ export default function DeliverablesPanel({ analysis, notes, busy, changeNotes, 
       <div className="progress-track">
         <progress value={done} max={Math.max(tasks.length, 1)} aria-label="Deliverable completion" />
       </div>
+
+      {editing === 'new' && (
+        <div className="panel-padding">
+          <DeliverableEditor
+            label="New deliverable"
+            initialCategory="Implementation"
+            saveLabel="Add deliverable"
+            busy={busy}
+            onSave={(text, cat) => saveTask(null, text, cat)}
+            onCancel={() => setEditing(null)}
+          />
+        </div>
+      )}
 
       {categories.map(category => (
         <section key={category} className="deliverable-category-group">
@@ -122,6 +154,7 @@ export default function DeliverablesPanel({ analysis, notes, busy, changeNotes, 
                       <label className={'task-label ' + (task.completed ? 'done' : '')}>
                         <input
                           type="checkbox"
+                          className="tap-squash"
                           checked={task.completed}
                           disabled={busy}
                           onChange={e => {
@@ -180,19 +213,6 @@ export default function DeliverablesPanel({ analysis, notes, busy, changeNotes, 
         <EmptyState icon={ListChecks} title="Build your checklist">
           Confirmed requirements generate draft deliverables automatically. Accept requirements, resolve open questions, or add your own items.
         </EmptyState>
-      )}
-
-      {editing === 'new' && (
-        <div className="panel-padding">
-          <DeliverableEditor
-            label="New deliverable"
-            initialCategory="Implementation"
-            saveLabel="Add deliverable"
-            busy={busy}
-            onSave={(text, cat) => saveTask(null, text, cat)}
-            onCancel={() => setEditing(null)}
-          />
-        </div>
       )}
 
       {verification && <AcceptanceCriteria analysisId={analysis.analysis_id} tasks={tasks} {...verification} />}

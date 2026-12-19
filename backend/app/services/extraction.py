@@ -1681,6 +1681,7 @@ def build_analysis(request: AnalysisRequest, draft: GeminiExtraction) -> Analysi
     analysis = Analysis(
         analysis_id=uuid4(),
         project_name=request.project_name,
+        project_type=request.project_type or "Website",
         source_text=request.source_text,
         items=review_items + suggestions,
         vague_terms=vague_terms,

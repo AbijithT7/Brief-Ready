@@ -22,8 +22,10 @@ Request:
 }
 
 The optional `project_type` accepts `Website`, `Mobile app`, `Dashboard`, or
-`Internal tool`. The provider receives it as project context. Evidence offsets
-continue to index the original `source_text`.
+`Internal tool`; it defaults to `Website`, is persisted with the project, and is
+returned in analysis responses. The provider receives it as context only, never
+as a client requirement. Evidence offsets continue to index the original
+`source_text`.
 
 Response:
 {

@@ -93,3 +93,31 @@ def test_export_unknown_analysis_returns_json_404(client):
     response = client.get("/api/analyses/00000000-0000-4000-8000-000000000000/export")
     assert response.status_code == 404
     assert response.json() == {"detail": "Analysis not found."}
+
+
+def test_export_includes_project_type_scope_version_and_definition_of_done(client):
+    quote = "Include a contact form."
+    analysis_id = save_analysis(client, Analysis(
+        project_name="Northline Studio website",
+        project_type="Website",
+        source_text=quote,
+        items=[
+            ExtractedItem(
+                category="deliverable",
+                original_description="Include a contact form.",
+                status=ItemStatus.confirmed,
+                user_status=UserStatus.accepted,
+                evidence_quote=quote,
+                start_offset=0,
+                end_offset=len(quote),
+            ),
+        ],
+    ))
+    scope_res = client.post(f"/api/analyses/{analysis_id}/scope/versions")
+    assert scope_res.status_code == 201
+
+    response = client.get(f"/api/analyses/{analysis_id}/export")
+    assert response.status_code == 200
+    assert "Project type: Website" in response.text
+    assert "## Approved scope (Version 1)" in response.text
+    assert "Include a contact form." in response.text

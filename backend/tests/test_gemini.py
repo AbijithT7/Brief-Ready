@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import Analysis
-from app.services.gemini import SYSTEM_INSTRUCTION
+from app.services.prompts import PROJECT_TYPE_INSTRUCTION, SYSTEM_INSTRUCTION
 from app.services.vagueness import find_subjective_phrases
 from .gemini_fakes import gemini_response, item, reply_with, result, submit
 
@@ -195,9 +195,11 @@ def test_client_instructions_have_only_the_user_role_and_no_review_authority(cli
     assert response.json()["items"][0]["user_status"] == "pending"
     request = gemini_http.call_args.args[0]
     wire = json.loads(request.content)
-    assert wire["systemInstruction"]["parts"] == [{"text": SYSTEM_INSTRUCTION}]
+    assert wire["systemInstruction"]["parts"] == [{"text": SYSTEM_INSTRUCTION + PROJECT_TYPE_INSTRUCTION}]
     content, = wire["contents"]
-    assert content["role"] == "user" and json.loads(content["parts"][0]["text"]) == {"source_text": source}
+    assert content["role"] == "user" and json.loads(content["parts"][0]["text"]) == {
+        "source_text": source, "project_type": "Website",
+    }
     assert "tools" not in wire and "violet" not in SYSTEM_INSTRUCTION
     assert wire["generationConfig"]["responseMimeType"] == "application/json"
     assert "suggestions" in wire["generationConfig"]["responseJsonSchema"]["properties"]

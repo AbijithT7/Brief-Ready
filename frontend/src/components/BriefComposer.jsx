@@ -151,7 +151,7 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
                 Stop
               </button>
             )}
-            <button className="button primary analyse-button" type="submit" disabled={busy}>
+            <button className="button primary analyse-button" type="submit" disabled={busy} data-progress aria-busy={busy}>
               {busy
                 ? <><LoaderCircle size={16} className="spin" />Opening brief…</>
                 : <>{customDraft ? 'Open draft' : 'Analyse request'}<ArrowRight size={16} /></>}

@@ -32,9 +32,10 @@ def test_create_and_retrieve_complete_analysis(client: TestClient, path: str):
     response = client.post(path, json=REQUEST)
     assert response.status_code == 201
     analysis = response.json()
-    assert set(analysis) == {"analysis_id", "project_name", "items", "vague_terms", "questions", "created_at", "updated_at", "checklist"}
+    assert set(analysis) == {"analysis_id", "project_name", "project_type", "items", "vague_terms", "questions", "created_at", "updated_at", "checklist"}
     assert str(UUID(analysis["analysis_id"])) == analysis["analysis_id"]
     assert analysis["project_name"] == REQUEST["project_name"]
+    assert analysis["project_type"] == "Website"
 
     item, = analysis["items"]
     quote = "Design a modern café homepage."
@@ -85,6 +86,7 @@ def test_list_includes_existing_analyses_with_empty_collections(client: TestClie
         {
             "analysis_id": existing_id,
             "project_name": "Archive",
+            "project_type": "Website",
             "created_at": history.json()[0]["created_at"],
             "updated_at": history.json()[0]["updated_at"],
             "checklist": [],

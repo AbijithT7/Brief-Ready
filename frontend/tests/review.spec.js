@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
-import { EXAMPLE_SOURCE } from '../src/data/example'
+import { EXAMPLE_ID, EXAMPLE_SOURCE } from '../src/data/example'
 
 const selected = page => page.locator('.requirement-card.selected')
 const section = (page, name) => page.getByRole('navigation', { name: 'Brief sections' }).getByRole('button', { name })
@@ -11,6 +11,173 @@ async function openMainNav(page) {
 
 test.afterEach(async ({ page }) => {
   expect(await page.pageErrors()).toEqual([])
+})
+
+test('shared typography and controls stay consistent across page families', async ({ page }, info) => {
+  const checkFont = async () => {
+    const family = await page.locator('body').evaluate(element => getComputedStyle(element).fontFamily)
+    expect(family).toContain('Inter')
+    expect(await page.evaluate(() => document.fonts.check('16px "Space Grotesk Variable"'))).toBe(true)
+  }
+  const checkButton = async locator => {
+    const style = await locator.evaluate(element => {
+      const computed = getComputedStyle(element)
+      return { height: element.getBoundingClientRect().height, radius: computed.borderRadius, background: computed.backgroundColor }
+    })
+    expect(style.height).toBeGreaterThanOrEqual(44)
+    expect(style.radius).toBe('8px')
+    expect(style.background).toBe('rgb(223, 242, 255)')
+  }
+
+  await page.goto('/')
+  await expect(page.locator('.mpt-h1')).toBeVisible()
+  await checkFont()
+  await checkButton(page.locator('.mpt-send'))
+  await page.screenshot({ path: info.outputPath('design-system-landing.png'), fullPage: true })
+
+  await page.goto('/login')
+  await checkFont()
+  await checkButton(page.locator('.account-submit'))
+  await expect(page.locator('.account-form input').first()).toHaveCSS('min-height', '44px')
+  await page.screenshot({ path: info.outputPath('design-system-auth.png'), fullPage: true })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Load example' }).click()
+  await page.getByLabel('Project name').fill('Design system review')
+  await page.getByRole('button', { name: 'Analyse request' }).click()
+  await expect(page.getByRole('heading', { name: 'Design system review' })).toBeVisible()
+  await checkFont()
+  await checkButton(page.locator('.workspace-project-actions .button.primary'))
+  await page.screenshot({ path: info.outputPath('design-system-workspace.png'), fullPage: true })
+
+  await page.goto('/workspace')
+  await expect(page.getByRole('link', { name: 'Design system review' })).toBeVisible()
+  await checkFont()
+  await checkButton(page.locator('.dashboard-page .button.primary').first())
+  await page.screenshot({ path: info.outputPath('design-system-dashboard.png'), fullPage: true })
+})
+
+test('one sticky global header stays consistent across all routes and viewport classes', async ({ page }, info) => {
+  const widths = info.project.name === 'desktop' ? [1440, 1024, 768] : [390, 320]
+  const routes = [
+    '/',
+    '/login',
+    '/register',
+    '/forgot-password',
+    '/reset-password',
+    '/new',
+    '/workspace',
+    '/account',
+    '/example',
+    `/analyses/${EXAMPLE_ID}`,
+    '/analyses/unknown',
+    '/library',
+    '/not-a-route',
+  ]
+  const screenshotRoutes = new Set(['/', '/login', '/workspace'])
+
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/login', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.global-header')).toBeVisible()
+    for (const route of routes) {
+      await page.evaluate(path => {
+        window.history.pushState({}, '', path)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      }, route)
+      const header = page.locator('.global-header')
+      await expect(header).toBeVisible()
+      await expect(header).toHaveCSS('position', 'sticky')
+      await expect(header).toHaveCSS('height', '60px')
+      await expect(header.getByRole('link', { name: 'BriefReady home' })).toBeVisible()
+      if (width > 900) await expect(header.getByRole('link', { name: 'Sign in' })).toBeVisible()
+      else await expect(header.locator('.global-header-sign-in')).toBeAttached()
+      await expect(header.locator('.global-header-nav')).toBeAttached()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+
+      if (route === '/library') {
+        await expect(header.locator('.global-header-nav a').filter({ hasText: 'Brief Library' })).toHaveClass(/active/)
+      }
+      if (route === '/workspace' || route === '/account' || route === '/analyses/unknown') {
+        await expect(header.locator('.global-header-nav a').filter({ hasText: 'Workspace' })).toHaveClass(/active/)
+      }
+      if (route === '/example' || route === `/analyses/${EXAMPLE_ID}`) {
+        await expect(header.locator('.global-header-explore-links a').filter({ hasText: 'Example brief' })).toHaveClass(/active/)
+      }
+      await expect(header.locator('.global-header-explore-links a[href="/new"], .global-header-explore-links a[href="/#outputs"]')).toHaveCount(0)
+
+      if (screenshotRoutes.has(route)) {
+        const slug = route === '/' ? 'landing' : route.slice(1)
+        await page.screenshot({ path: info.outputPath(`global-header-${slug}-${width}.png`) })
+      }
+    }
+
+    if (width <= 900) {
+      await page.evaluate(() => {
+        window.history.pushState({}, '', '/')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      const header = page.locator('.global-header')
+      const toggle = page.getByRole('button', { name: 'Open navigation' })
+      await toggle.click()
+      await expect(header.getByRole('link', { name: 'Brief Library' })).toBeVisible()
+      await expect(header.getByRole('link', { name: 'Sign in' })).toBeVisible()
+      await expect(header.getByRole('link', { name: 'Sign up' })).toBeVisible()
+      await expect(header).toHaveCSS('height', '60px')
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('button', { name: 'Open navigation' })).toBeFocused()
+    }
+  }
+
+  await page.evaluate(() => {
+    window.history.pushState({}, '', '/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await page.evaluate(() => window.scrollTo(0, 500))
+  await expect.poll(() => page.locator('.global-header').evaluate(element => element.getBoundingClientRect().top)).toBe(0)
+})
+
+test('Phase 3 composer and authentication fit supported widths', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/')
+    const composer = page.getByRole('form', { name: 'Analyse a client message' })
+    const website = composer.getByRole('radio', { name: 'Website' })
+    await website.focus()
+    await website.press('ArrowRight')
+    const mobileApp = composer.getByRole('radio', { name: 'Mobile app' })
+    await expect(mobileApp).toBeFocused()
+    await expect(mobileApp).toHaveAttribute('aria-checked', 'true')
+    await composer.getByRole('button', { name: 'Load example' }).click()
+    await expect(composer.getByRole('textbox', { name: 'Client request' })).toHaveValue(EXAMPLE_SOURCE)
+    await expect(composer.getByRole('button', { name: 'Analyse request' })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    const composerBox = await composer.boundingBox()
+    expect(composerBox.x).toBeGreaterThanOrEqual(0)
+    expect(composerBox.x + composerBox.width).toBeLessThanOrEqual(width)
+    if (width === 390 || width === 1440) {
+      await composer.screenshot({ path: info.outputPath(`phase-3-composer-${width}.png`) })
+    }
+
+    await page.goto('/login')
+    const password = page.getByLabel('Password', { exact: true })
+    await expect(password).toHaveAttribute('type', 'password')
+    await page.getByRole('button', { name: 'Show password' }).press('Enter')
+    await expect(password).toHaveAttribute('type', 'text')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    if (width === 390 || width === 1440) {
+      await page.screenshot({ path: info.outputPath(`phase-3-auth-${width}.png`), mask: [page.locator('.account-demo dd')] })
+    }
+    await page.getByRole('link', { name: 'Forgot password?' }).click()
+    await expect(page.getByText('Password reset is unavailable')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Forgot password?' })).toBeFocused()
+    for (const route of ['/register', '/reset-password', '/workspace', '/library', `/analyses/${EXAMPLE_ID}`]) {
+      await page.goto(route)
+      await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), route).toBeLessThanOrEqual(width)
+    }
+  }
 })
 
 test('review evidence, edit decisions and export a persistent brief', async ({ page, context }, info) => {
@@ -34,12 +201,14 @@ test('review evidence, edit decisions and export a persistent brief', async ({ p
   await selected(page).getByRole('button', { name: 'View evidence' }).click()
   await expect(page.locator('#source-panel')).toBeFocused()
   await expect(mark).toBeVisible()
+  const firstRequirement = page.getByRole('button', { name: /Pending review.*Build a gallery/ })
   await selected(page).getByRole('button', { name: 'Accept', exact: true }).click()
-  await expect(selected(page).getByText('Accepted', { exact: true })).toBeVisible()
+  await expect(mark).toHaveText('a contact form for new enquiries')
+  await page.getByRole('button', { name: /Accepted.*Build a gallery/ }).click()
   await selected(page).getByRole('button', { name: 'Accept', exact: true }).click()
+  await expect(firstRequirement).toHaveAttribute('aria-expanded', 'true')
   await expect(selected(page).getByText('Pending review')).toBeVisible()
   await selected(page).getByRole('button', { name: 'Accept', exact: true }).click()
-  await page.getByRole('button', { name: 'Next requirement' }).click()
   await expect(mark).toHaveText('a contact form for new enquiries')
   await selected(page).getByRole('button', { name: 'Reject', exact: true }).click()
   await expect(selected(page).getByText('Rejected', { exact: true })).toBeVisible()
@@ -127,9 +296,52 @@ test('review evidence, edit decisions and export a persistent brief', async ({ p
   await openMainNav(page)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Brief library' }).click()
   await page.getByRole('link', { name: /Forma launch/ }).click()
+  await page.getByRole('button', { name: /Accepted.*Publish the studio project gallery/ }).click()
   await expect(selected(page).getByText('Accepted', { exact: true })).toBeVisible()
   await expect(selected(page).getByText('Build a gallery of the studio’s projects.')).toBeVisible()
   await expect(selected(page).getByText('Publish the studio project gallery.')).toBeVisible()
+})
+
+test('Phase 7 guides consecutive approvals across classifications and persists completion', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: info.project.name === 'mobile' ? 'reduce' : 'no-preference' })
+  await page.goto(`/analyses/${EXAMPLE_ID}`)
+  const progress = page.getByRole('progressbar', { name: 'Requirements reviewed' })
+  await expect(progress).toHaveAttribute('aria-valuenow', '0')
+  const total = Number(await progress.getAttribute('aria-valuemax'))
+  const filter = page.getByLabel('AI classification')
+  await filter.selectOption('confirmed')
+  const confirmedCount = await page.locator('.requirement-card').count()
+  const url = page.url()
+
+  for (let reviewed = 0; reviewed < total; reviewed++) {
+    await expect(page.getByText(`Reviewing ${reviewed + 1} of ${total}`, { exact: true })).toBeVisible()
+    const previousId = await selected(page).getAttribute('id')
+    const accept = selected(page).getByRole('button', { name: 'Accept', exact: true })
+    await expect(accept).toBeEnabled()
+    await accept.press('Enter')
+    await expect(progress).toHaveAttribute('aria-valuenow', String(reviewed + 1))
+    await expect(page.locator(`#${previousId}`).getByText('Accepted', { exact: true })).toBeVisible()
+    if (reviewed + 1 < total) {
+      await expect(selected(page)).not.toHaveAttribute('id', previousId)
+      const nextHeading = selected(page).locator('.requirement-toggle')
+      await expect(nextHeading).toBeFocused()
+      await expect.poll(() => nextHeading.evaluate(node => {
+        const header = document.querySelector('.global-header').getBoundingClientRect()
+        return node.getBoundingClientRect().top >= header.bottom
+      })).toBe(true)
+    } else {
+      await expect(selected(page)).toHaveAttribute('id', previousId)
+    }
+    if (reviewed + 1 === confirmedCount) await expect(filter).toHaveValue('all')
+  }
+
+  await expect(page).toHaveURL(url)
+  await expect(page.getByText('All requirements reviewed!')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Review outstanding questions' })).toBeVisible()
+  await page.reload()
+  await expect(progress).toHaveAttribute('aria-valuenow', String(total))
+  await expect(page.getByText('All requirements reviewed!')).toBeVisible()
+  await expect(page.locator('.requirement-card .review-status.accepted')).toHaveCount(total)
 })
 
 test('custom requests stay unanalysed and allow manual checklist work', async ({ page }) => {
@@ -223,8 +435,7 @@ test('workflow destinations, library management and visual snapshots', async ({ 
 
   await page.goto('/library')
   await expect(page.getByRole('heading', { name: 'Your library is empty' })).toBeVisible()
-  await openMainNav(page)
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'New brief', exact: true }).click()
+  await page.getByRole('main').getByRole('link', { name: 'New brief', exact: true }).click()
   await expect(page).toHaveURL(/\/new$/)
   await page.goto('/library')
   await expect(page).toHaveURL(/\/library$/)
@@ -237,6 +448,20 @@ test('workflow destinations, library management and visual snapshots', async ({ 
   await expect(page.getByRole('heading', { name: 'Library workflow' })).toBeVisible()
   await page.screenshot({ path: `.taste-skill/workspace-${info.project.name}.png`, fullPage: true })
   await page.goto('/workspace')
+  await expect(page.getByRole('link', { name: 'Library workflow' })).toBeVisible()
+  const search = page.getByRole('searchbox', { name: 'Search projects' })
+  const filters = page.getByRole('group', { name: 'Filter projects by status' })
+  const searchWidth = (await search.boundingBox()).width
+  const filtersBefore = await filters.boundingBox()
+  await search.focus()
+  if (info.project.name === 'desktop') {
+    await expect.poll(async () => (await search.boundingBox()).width).toBeGreaterThan(searchWidth)
+  }
+  expect(await filters.boundingBox()).toEqual(filtersBefore)
+  await search.fill('absent')
+  await expect(page.getByRole('heading', { name: 'No matching projects' })).toBeVisible()
+  await page.getByRole('button', { name: 'Clear project search' }).click()
+  await expect(search).toBeFocused()
   await expect(page.getByRole('link', { name: 'Library workflow' })).toBeVisible()
   await page.screenshot({ path: `.taste-skill/hub-${info.project.name}.png`, fullPage: true })
   await page.goto('/library')
@@ -296,7 +521,168 @@ test('deleted deliverables stay dismissed and structured clarifications preserve
   await expect(page.getByRole('checkbox', { name: /Contact form for new enquiries/i })).toBeVisible()
 })
 
-test('landing page presents From confusion to clarity visual mini-stories cleanly', async ({ page }) => {
+test('Abira uses the shared artwork and guides through all six tour steps', async ({ page }, info) => {
+  await page.goto('/')
+  const launcher = page.getByRole('button', { name: 'Open Abira AI assistant' })
+  const launcherAvatar = launcher.locator('.briefly-avatar')
+  await expect(launcherAvatar.locator('img')).toBeAttached()
+  await expect(launcherAvatar.locator('img')).toHaveAttribute('src', /briefly\/welcome\.png/)
+  await expect(launcherAvatar.locator('canvas')).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath('briefly-mascot-launcher.png') })
+
+  await launcher.click()
+  const chat = page.getByRole('dialog', { name: 'Abira AI assistant' })
+  const chatAvatar = chat.locator('.briefly-header-avatar .briefly-avatar')
+  await expect(chat).toBeVisible()
+  await expect(chatAvatar).toHaveAttribute('data-greeting', 'true')
+  await expect(chatAvatar).toHaveAttribute('data-mood', 'welcome')
+
+  await chat.getByRole('button', { name: 'Take the quick tour' }).click()
+  await expect(chat.getByRole('heading', { name: 'Start with the client message' })).toBeVisible()
+  await expect(chat.getByRole('progressbar', { name: 'Tour progress' })).toHaveAttribute('aria-valuenow', '1')
+  await expect(page.locator('[data-tour="client-message"]')).toHaveClass(/briefly-tour-focus/)
+  await expect(chat.getByRole('button', { name: 'Previous' })).toBeDisabled()
+
+  await chat.getByRole('button', { name: 'Next step' }).click()
+  await expect(page).toHaveURL(/\/example\?view=requirements$/)
+  await expect(page.locator('[data-tour="requirements"]')).toHaveClass(/briefly-tour-focus/)
+  await chat.getByRole('button', { name: 'Previous' }).click()
+  await expect(page).toHaveURL('/')
+  await expect(chat.getByRole('heading', { name: 'Start with the client message' })).toBeVisible()
+  await chat.getByRole('button', { name: 'Next step' }).click()
+  await expect(page.locator('[data-tour="requirements"]')).toHaveClass(/briefly-tour-focus/)
+  await chat.getByRole('button', { name: 'Next step' }).click()
+  await expect(page.locator('[data-tour="simulator"]')).toHaveClass(/briefly-tour-focus/)
+  await expect(chatAvatar).toHaveAttribute('data-mood', 'thinking')
+  await page.screenshot({ path: `test-results/briefly-tour-simulator-${info.project.name}.png` })
+
+  await chat.getByRole('button', { name: 'Next step' }).click()
+  await expect(page).toHaveURL(/\/example\?view=questions$/)
+  await expect(page.locator('[data-tour="questions"]')).toHaveClass(/briefly-tour-focus/)
+  await chat.getByRole('button', { name: 'Next step' }).click()
+  await expect(page.locator('[data-tour="scope"]')).toHaveClass(/briefly-tour-focus/)
+  await chat.getByRole('button', { name: 'Next step' }).click()
+  await expect(page).toHaveURL(/\/example\?view=deliverables$/)
+  await expect(page.locator('[data-tour="definition-of-done"]')).toHaveClass(/briefly-tour-focus/)
+  await expect(chat.getByRole('heading', { name: 'Definition of Done' })).toBeVisible()
+  await expect(chat.getByRole('button', { name: 'Previous' })).toBeInViewport({ ratio: 1 })
+  await expect(chat.getByRole('button', { name: 'Done!' })).toBeInViewport({ ratio: 1 })
+  const chatBounds = await chat.boundingBox()
+  const actionBounds = await chat.locator('.briefly-tour-actions').boundingBox()
+  expect(actionBounds.y + actionBounds.height).toBeLessThanOrEqual(chatBounds.y + chatBounds.height)
+  await page.screenshot({ path: `test-results/briefly-tour-${info.project.name}.png` })
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(chatAvatar).toHaveCSS('animation-name', 'none')
+  await expect(chatAvatar.locator('img')).toHaveCSS('animation-name', 'none')
+  const transitionDuration = await page.locator('[data-tour="definition-of-done"]').evaluate(
+    element => getComputedStyle(element).transitionDuration,
+  )
+  expect(Number.parseFloat(transitionDuration)).toBeLessThan(0.001)
+  await chat.getByRole('button', { name: 'Done!' }).click()
+  await expect(page).toHaveURL('/')
+  await expect(page.locator('[data-tour="definition-of-done"]')).not.toHaveClass(/briefly-tour-focus/)
+})
+
+test('Abira chat sizes to its welcome content and replaces the launcher', async ({ page }, info) => {
+  await page.goto('/')
+  const launcher = page.locator('.briefly-launcher')
+  await launcher.click()
+
+  const chat = page.getByRole('dialog', { name: 'Abira AI assistant' })
+  await expect(chat).toBeVisible()
+  await expect(launcher).toHaveCSS('visibility', 'hidden')
+  await expect(chat.locator('.briefly-header-avatar .briefly-avatar')).toBeVisible()
+  await expect(chat.locator('.briefly-welcome-card .briefly-avatar, .briefly-tour-stage')).toHaveCount(0)
+
+  const bounds = await chat.boundingBox()
+  const viewport = page.viewportSize()
+  expect(bounds.height).toBeLessThan(info.project.name === 'mobile' ? viewport.height * .62 + 2 : 430)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('briefly-chat-compact.png') })
+
+  await chat.getByRole('button', { name: 'Dismiss guide' }).click()
+  await expect(chat).toBeHidden()
+  await expect(launcher).toBeVisible()
+  await launcher.click()
+  await expect(chat).toBeVisible()
+})
+
+test('Phase 1 Abira fits supported widths and responds to keyboard and reduced motion', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    const launcher = page.getByRole('button', { name: 'Open Abira AI assistant' })
+    await launcher.focus()
+    await launcher.press('Enter')
+    const chat = page.getByRole('dialog', { name: 'Abira AI assistant' })
+    await expect(chat).toBeVisible()
+    await expect(chat).toContainText("Hi, I'm Abira. Let's turn messy client requests into clear, actionable briefs.")
+    const bounds = await chat.boundingBox()
+    expect(bounds.x).toBeGreaterThanOrEqual(0)
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width)
+    if (width === 390 || width === 1440) {
+      await page.screenshot({ path: info.outputPath(`phase-1-abira-${width}.png`) })
+    }
+    await page.keyboard.press('Escape')
+    await expect(chat).toBeHidden()
+    await expect(launcher).toBeFocused()
+  }
+})
+
+test('motion polish keeps menus, tabs and disclosures usable', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/')
+  const trigger = page.locator('button.mpt-model')
+  await trigger.click()
+  const menu = page.getByRole('menu', { name: 'Analysis depth' })
+  await expect(menu).toHaveCSS('opacity', '1')
+  const menuBox = await menu.boundingBox()
+  const viewport = page.viewportSize()
+  expect(menuBox.x).toBeGreaterThanOrEqual(0)
+  expect(menuBox.y).toBeGreaterThanOrEqual(0)
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(viewport.width + 1)
+  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(viewport.height + 1)
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+  await expect(trigger).toBeFocused()
+
+  const cta = page.getByRole('button', { name: 'Analyse request', exact: true })
+  await cta.scrollIntoViewIfNeeded()
+  if (info.project.name === 'desktop') {
+    const { x, y, width, height } = await cta.boundingBox()
+    await page.mouse.move(x + width - 8, y + height / 2)
+    await expect.poll(() => cta.evaluate(node => node.style.getPropertyValue('--magnet-x'))).not.toBe('')
+  } else {
+    await cta.dispatchEvent('pointermove', { pointerType: 'touch' })
+    expect(await cta.evaluate(node => node.style.getPropertyValue('--magnet-x'))).toBe('')
+  }
+
+  await page.goto('/example')
+  const tabs = page.getByRole('navigation', { name: 'Brief sections' })
+  const indicator = () => tabs.evaluate(node => getComputedStyle(node, '::before').transform)
+  const initial = await indicator()
+  const terms = section(page, /^Vague terms/)
+  await terms.click()
+  await expect(terms).toHaveAttribute('aria-current', 'page')
+  await expect.poll(indicator).not.toBe(initial)
+  const term = page.locator('.term-toggle').first()
+  const details = page.locator('.disclosure-panel').first()
+  await expect(term).toHaveAttribute('aria-expanded', 'true')
+  await term.click()
+  await expect(details).toHaveCSS('visibility', 'hidden')
+  await expect(details).toHaveAttribute('inert', '')
+  await term.press('Enter')
+  await expect(details).toHaveCSS('visibility', 'visible')
+  await page.screenshot({ path: info.outputPath('motion-workspace.png') })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect.poll(() => tabs.evaluate(node => getComputedStyle(node, '::before').transitionProperty)).toBe('none')
+  await term.click()
+  await expect(details).toHaveCSS('visibility', 'hidden')
+})
+
+test('landing page presents From confusion to clarity visual mini-stories cleanly', async ({ page }, info) => {
   await page.goto('/')
   const clarity = page.getByRole('region', { name: 'From confusion to clarity' })
   await clarity.scrollIntoViewIfNeeded()
@@ -314,11 +700,19 @@ test('landing page presents From confusion to clarity visual mini-stories cleanl
   await expect(clarity.getByText('Verified completion').first()).toBeVisible()
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)
   expect(overflow).toBeTruthy()
+  const logo = page.locator('.mpt-end-brand').getByRole('img', { name: 'BriefReady' })
+  await logo.scrollIntoViewIfNeeded()
+  const logoBox = await logo.boundingBox()
+  const footerBox = await page.getByRole('contentinfo').boundingBox()
+  const width = page.viewportSize().width
+  expect(Math.abs(logoBox.x + logoBox.width / 2 - width / 2)).toBeLessThan(10)
+  expect(logoBox.y + logoBox.height).toBeLessThan(footerBox.y)
+  await page.screenshot({ path: info.outputPath('phase-2-footer.png') })
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
   await expect(page.locator('.mpt-root')).toHaveAttribute('data-motion', 'reduced')
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(page.locator('#landing-content')).toBeFocused()
+  await expect(page.locator('#main-content')).toBeFocused()
 })

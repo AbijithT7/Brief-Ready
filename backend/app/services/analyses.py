@@ -30,7 +30,8 @@ def create_analysis(session: Session, request: AnalysisRequest, settings: Settin
     owner = session.info.get("owner")
     scoped = _analysis_query.where(Analysis.owner == owner)
     request_key = hashlib.sha256(
-        ((owner or "") + "\0" + request.project_name.strip() + "\0" + request.source_text.strip()).encode()
+        ((owner or "") + "\0" + request.project_name.strip() + "\0" + request.source_text.strip()
+         + "\0" + request.project_type).encode()
     ).hexdigest()
     existing = session.scalar(
         scoped.where(Analysis.request_key == request_key)
@@ -38,6 +39,7 @@ def create_analysis(session: Session, request: AnalysisRequest, settings: Settin
         scoped.where(
             Analysis.project_name == request.project_name.strip(),
             Analysis.source_text == request.source_text,
+            Analysis.project_type == request.project_type,
         )
     )
     if existing:

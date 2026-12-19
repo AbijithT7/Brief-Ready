@@ -14,7 +14,7 @@ from app.main import create_app
 from app.models import Analysis
 from app.schemas.extraction import GeminiExtraction
 from app.services.adaption import extract_requirements as extract_with_adaption
-from app.services.prompts import SYSTEM_INSTRUCTION
+from app.services.prompts import PROJECT_TYPE_INSTRUCTION, SYSTEM_INSTRUCTION
 from app.services.providers import extract_requirements as extract_with_provider
 from .gemini_fakes import item, result, submit
 
@@ -194,8 +194,9 @@ def test_adaption_request_shares_system_instruction_and_hides_secret(
     assert wire["model"] == "deepseek-v4-flash"
     assert wire["store"] is False
     assert SYSTEM_INSTRUCTION in wire["instructions"]
+    assert PROJECT_TYPE_INSTRUCTION in wire["instructions"]
     assert "JSON Schema" in wire["instructions"]
-    assert json.loads(wire["input"]) == {"source_text": source}
+    assert json.loads(wire["input"]) == {"source_text": source, "project_type": "Website"}
     assert b"offline-adaption-key" not in req.content + response.content
 
 

@@ -1,11 +1,16 @@
 ﻿"use client"
 
 import * as React from "react"
-import { Link } from "react-router-dom"
+import "../styles/composer.css"
+import { ArrowUpRight, FileText, LoaderCircle } from "lucide-react"
+import StateIcon from "./StateIcon"
+import { Link, useLocation } from "react-router-dom"
 import { gsap } from "gsap"
 import { ScrollTrigger } from "gsap/ScrollTrigger"
 import BrandLogo from "./BrandLogo"
 import ClarityStoriesSection from "./ClarityStoriesSection"
+import { useMenuViewport } from "../hooks/useMenuViewport"
+import { magnetize, resetPointerMotion } from "../utils/motion"
 
 /*
  * Mosaic Prompt Template: a landing page for an app builder you talk to.
@@ -55,8 +60,6 @@ export type MosaicSubmit = {
 }
 
 export interface MosaicPromptTemplateProps {
-  /** Wordmark next to the F mark, and the big pixel word in the footer. */
-  brand?: string
   /** The hero headline, one entry per line, drawn in the pixel face. */
   headline?: string[]
   /** The first example prompt appears as the placeholder. */
@@ -90,14 +93,11 @@ export interface MosaicPromptTemplateProps {
   /** Called whenever the client message changes. */
   onPromptChange?: (prompt: string) => void
   /** Header and footer link to the saved brief library. */
-  onOpenLibrary?: () => void
   /** Header and footer link to saved workspaces. */
   onOpenWorkspace?: () => void
   /** Whether the visitor has an authenticated session. */
   signedIn?: boolean
-  startLabel?: string
-  /** Account menu slot shown at the top-right when authenticated. */
-  accountSlot?: React.ReactNode
+  sessionLoading?: boolean
   /** Called when the in-progress analysis is stopped. */
   onStop?: () => void
   /** Called with the prompt when the composer is sent. The build log that follows is a demo. */
@@ -491,7 +491,6 @@ function PixelIcon({ name, className }: { name: string; className?: string }) {
 /* ------------------------------------------------------------------ */
 
 export default function MosaicPromptTemplate({
-  brand = "BriefReady",
   headline = ["From client message", "to project brief."],
   prompts = DEFAULT_PROMPTS,
   platforms = DEFAULT_PLATFORMS,
@@ -513,11 +512,9 @@ export default function MosaicPromptTemplate({
   pending = false,
   error,
   onPromptChange,
-  onOpenLibrary,
   onOpenWorkspace,
   signedIn = false,
-  startLabel = "Start a brief",
-  accountSlot,
+  sessionLoading = false,
   onStop,
   onSubmit,
   onGetStarted,
@@ -525,29 +522,27 @@ export default function MosaicPromptTemplate({
   className,
 }: MosaicPromptTemplateProps) {
   const reduced = useReducedMotion()
+  const { hash } = useLocation()
   const uid = React.useId().replace(/[^a-zA-Z0-9_-]/g, "")
   const tone = ACCENTS[accent] || ACCENTS.ice
 
   const rootRef = React.useRef(null as HTMLDivElement | null)
   const skyRef = React.useRef(null as HTMLDivElement | null)
-  const headerRef = React.useRef(null as HTMLElement | null)
   const heroRef = React.useRef(null as HTMLElement | null)
   const featuresRef = React.useRef(null as HTMLElement | null)
   const pricingRef = React.useRef(null as HTMLElement | null)
   const cardRef = React.useRef(null as HTMLFormElement | null)
+  const stopRef = React.useRef<HTMLButtonElement>(null)
   const inputRef = React.useRef(null as HTMLTextAreaElement | null)
   const projectNameRef = React.useRef(null as HTMLInputElement | null)
   const fileRef = React.useRef(null as HTMLInputElement | null)
   const modelBtnRef = React.useRef(null as HTMLButtonElement | null)
   const menuRef = React.useRef(null as HTMLDivElement | null)
-  const linksRef = React.useRef(null as HTMLDivElement | null)
-  const pillRef = React.useRef(null as HTMLSpanElement | null)
   const priceRefs = React.useRef([] as (HTMLSpanElement | null)[])
   const scrollerRef = React.useRef(null as HTMLElement | Window | null)
-  const sheetRef = React.useRef(null as HTMLDivElement | null)
-  const burgerRef = React.useRef<HTMLButtonElement>(null)
   const mixRef = React.useRef({ a: 0, b: 0, ptr: [0.5, 0.5], ptrOn: 0, dirty: true })
   const prevHeight = React.useRef(0)
+  const heroAssemblyComplete = React.useRef(false)
 
   const [projectName, setProjectName] = React.useState("")
   const [prompt, setPrompt] = React.useState("")
@@ -560,8 +555,6 @@ export default function MosaicPromptTemplate({
   const [built, setBuilt] = React.useState({ name: "", platform: "", prompt: "" })
   const [nudge, setNudge] = React.useState(false)
   const yearly = false
-  const [active, setActive] = React.useState("home" as "home" | "features" | "pricing")
-  const [sheet, setSheet] = React.useState(false)
 
   const headWidth = React.useMemo(() => Math.max(...headline.map((l) => layoutPixels(l).width + 1)), [headline])
   const yearlyPrice = (p: number) => Math.round(p * (1 - yearlyDiscount))
@@ -569,11 +562,9 @@ export default function MosaicPromptTemplate({
   /* ---------- navigation ---------- */
 
   const go = React.useCallback(
-    (where: "home" | "features" | "pricing", focus?: boolean) => {
-      setSheet(false)
-      const el = where === "home" ? rootRef.current : where === "features" ? featuresRef.current : pricingRef.current
+    (focus?: boolean) => {
+      const el = rootRef.current
       if (!el) return
-      setActive(where)
       scrollToEl(scrollerRef.current || window, el, !reduced)
       if (focus) window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), reduced ? 0 : 650)
     },
@@ -581,11 +572,10 @@ export default function MosaicPromptTemplate({
   )
 
   const getStarted = () => {
-    setSheet(false)
     if (onGetStarted) return onGetStarted({
       prompt, projectName, platform: platforms[platform]?.label || "", model: models[model] || "", files,
     })
-    go("home", true)
+    go(true)
   }
 
   const loadExample = () => {
@@ -595,6 +585,22 @@ export default function MosaicPromptTemplate({
     onPromptChange?.(example.source)
     setLocalError("")
     window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 30)
+  }
+
+  function selectPlatform(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    const last = platforms.length - 1
+    const next = {
+      ArrowRight: index === last ? 0 : index + 1,
+      ArrowDown: index === last ? 0 : index + 1,
+      ArrowLeft: index === 0 ? last : index - 1,
+      ArrowUp: index === 0 ? last : index - 1,
+      Home: 0,
+      End: last,
+    }[event.key]
+    if (next === undefined) return
+    event.preventDefault()
+    setPlatform(next)
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus()
   }
 
   const changeProjectName = (value: string) => {
@@ -613,6 +619,7 @@ export default function MosaicPromptTemplate({
 
   const submit = (e?: { preventDefault: () => void }) => {
     if (e) e.preventDefault()
+    if (phase !== "idle" || pending) return
     const text = prompt.trim()
     const name = projectName.trim()
     if (!name) {
@@ -665,9 +672,12 @@ export default function MosaicPromptTemplate({
     setPhase("idle")
   }, [error])
 
+  useMenuViewport(menuOpen, modelBtnRef, menuRef, true)
+
   // the card morphs between its three bodies instead of jumping
   useIsoLayoutEffect(() => {
     const card = cardRef.current
+    if (phase === "building") stopRef.current?.focus({ preventScroll: true })
     if (!card || !prevHeight.current) return
     const from = prevHeight.current
     prevHeight.current = 0
@@ -716,48 +726,12 @@ export default function MosaicPromptTemplate({
 
   // the glass sheen follows the pointer
   const sheen = (e: React.PointerEvent<HTMLElement>) => {
+    if (reduced || e.pointerType !== "mouse") return
     const el = e.currentTarget
     const r = el.getBoundingClientRect()
     el.style.setProperty("--mx", ((e.clientX - r.left) / r.width) * 100 + "%")
     el.style.setProperty("--my", ((e.clientY - r.top) / r.height) * 100 + "%")
   }
-
-  const tilt = (e: React.PointerEvent<HTMLElement>) => {
-    sheen(e)
-    if (reduced || e.pointerType !== "mouse") return
-    const el = e.currentTarget
-    const r = el.getBoundingClientRect()
-    const x = (e.clientX - r.left) / r.width - 0.5
-    const y = (e.clientY - r.top) / r.height - 0.5
-    gsap.to(el, { rotateY: x * 5, rotateX: -y * 5, transformPerspective: 900, duration: 0.5, ease: "power3.out", overwrite: "auto" })
-  }
-  const untilt = (e: React.PointerEvent<HTMLElement>) => {
-    gsap.to(e.currentTarget, { rotateY: 0, rotateX: 0, duration: 0.7, ease: "elastic.out(1,0.6)", overwrite: "auto" })
-  }
-
-  // the closed menu sheet is out of the tab order
-  React.useEffect(() => {
-    const el = sheetRef.current
-    if (!el) return
-    el.inert = !sheet
-    if (!sheet) return
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as Node
-      if (!el.contains(target) && !burgerRef.current?.contains(target)) setSheet(false)
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setSheet(false)
-        burgerRef.current?.focus()
-      }
-    }
-    document.addEventListener("pointerdown", onPointer)
-    document.addEventListener("keydown", onKey)
-    return () => {
-      document.removeEventListener("pointerdown", onPointer)
-      document.removeEventListener("keydown", onKey)
-    }
-  }, [sheet])
 
   /* ---------- the sky ---------- */
 
@@ -928,37 +902,31 @@ export default function MosaicPromptTemplate({
         },
       })
 
-      // the header gains its glass once the page moves
-      ScrollTrigger.create({
-        trigger: root,
-        scroller,
-        start: "top+=12 top",
-        end: "bottom top",
-        toggleClass: { targets: headerRef.current as Element, className: "is-scrolled" },
-      })
-
-      // the nav knows where you are
-      const mark = (name: "home" | "features" | "pricing", el: Element) =>
-        ScrollTrigger.create({
-          trigger: el,
-          scroller,
-          start: "top 55%",
-          end: "bottom 55%",
-          onToggle: (st) => {
-            if (st.isActive) setActive(name)
-          },
-        })
-      mark("home", hero)
-      mark("features", featuresEl)
-      mark("pricing", pricingEl)
-
       if (!R) {
         const heroPx = q(".mpt-hero .mpt-px") as Element[]
-        // Keep the page readable from its first paint, then settle the pixel headline.
-        gsap.fromTo(q(".mpt-h1 .mpt-glyph"), { y: 5, opacity: 0.82 }, {
-          y: 0, opacity: 1, duration: 0.28, stagger: { amount: 0.12 },
-          ease: "power2.out", clearProps: "transform,opacity",
-        })
+        // Reassemble the original pixel headline once, character by character.
+        // Per-pixel transforms stay local to the SVG and are removed on completion.
+        if (!heroAssemblyComplete.current) {
+          const glyphs = q(".mpt-h1 .mpt-glyph") as SVGGElement[]
+          const intro = gsap.timeline()
+          glyphs.forEach((glyph, index) => {
+            const pixels = Array.from(glyph.querySelectorAll(".mpt-px"))
+            const distance = window.matchMedia("(max-width: 760px)").matches ? 34 : 72
+            intro.fromTo(pixels, {
+              x: () => gsap.utils.random(-distance, distance),
+              y: () => gsap.utils.random(-distance * 0.7, distance * 0.7),
+              scale: () => gsap.utils.random(0.35, 1.9),
+              opacity: 0,
+              transformOrigin: "50% 50%",
+            }, {
+              x: 0, y: 0, scale: 1, opacity: 1,
+              duration: () => gsap.utils.random(0.65, 0.95),
+              stagger: { amount: 0.16, from: "random" },
+              ease: "expo.out", clearProps: "transform,opacity",
+            }, index * 0.11)
+          })
+          intro.eventCallback("onComplete", () => { heroAssemblyComplete.current = true })
+        }
         const reveal = (targets: Element[], trigger: Element) => {
           if (!targets.length) return
           gsap.fromTo(targets, { y: 8, opacity: 0.82 }, {
@@ -1002,26 +970,15 @@ export default function MosaicPromptTemplate({
     }
   }, [reduced, features.length, plans.length, headline.join("|")])
 
-  // the nav pill slides to the active link
-  useIsoLayoutEffect(() => {
-    const links = linksRef.current
-    const pill = pillRef.current
-    if (!links || !pill) return
-    const place = () => {
-      const a = links.querySelector('[data-nav="' + active + '"]') as HTMLElement | null
-      if (!a) {
-        pill.style.opacity = "0"
-        return
-      }
-      pill.style.opacity = "1"
-      pill.style.width = a.offsetWidth + "px"
-      pill.style.transform = "translateX(" + a.offsetLeft + "px)"
-    }
-    place()
-    const ro = new ResizeObserver(place)
-    ro.observe(links)
-    return () => ro.disconnect()
-  }, [active])
+  React.useEffect(() => {
+    const destination = hash === "#outputs" ? featuresRef.current : hash === "#how-it-works" ? pricingRef.current : null
+    if (!destination) return
+    const frame = window.requestAnimationFrame(() => {
+      scrollToEl(scrollerRef.current || window, destination, false)
+      destination.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [hash])
 
   // prices count to their new value when the billing cycle changes
   const firstCycle = React.useRef(true)
@@ -1063,98 +1020,34 @@ export default function MosaicPromptTemplate({
     "--mpt-ink": tone.ink,
   } as React.CSSProperties
 
-  const navLinks = (
-    <>
-      <button type="button" className="mpt-link" data-nav="features" aria-current={active === "features" ? "true" : undefined} onClick={() => go("features")}>
-        Outputs
-      </button>
-      <button type="button" className="mpt-link" data-nav="pricing" aria-current={active === "pricing" ? "true" : undefined} onClick={() => go("pricing")}>
-        How it works
-      </button>
-      {onOpenLibrary && (
-        <button type="button" className="mpt-link" onClick={() => { setSheet(false); onOpenLibrary() }}>
-          Brief Library
-        </button>
-      )}
-      {onOpenWorkspace && (
-        <button type="button" className="mpt-link" onClick={() => { setSheet(false); onOpenWorkspace() }}>
-          Workspace
-        </button>
-      )}
-      {!signedIn && (
-        <Link className="mpt-link" to="/login" onClick={() => setSheet(false)}>Sign in</Link>
-      )}
-    </>
-  )
-
-  const ids = { h1: uid + "-h1", input: uid + "-input", project: uid + "-project", intake: uid + "-intake", menu: uid + "-menu", feat: uid + "-feat", clarity: uid + "-clarity", price: uid + "-price", sheet: uid + "-sheet" }
+  const ids = { h1: uid + "-h1", input: uid + "-input", project: uid + "-project", intake: uid + "-intake", menu: uid + "-menu", feat: uid + "-feat", clarity: uid + "-clarity", price: uid + "-price" }
 
   return (
     <div ref={rootRef} className={"mpt-root" + (className ? " " + className : "")} style={rootStyle} data-motion={reduced ? "reduced" : "full"}>
-      <a className="skip-link" href="#landing-content">Skip to content</a>
       <style>{MPT_CSS}</style>
 
       <div ref={skyRef} className="mpt-sky" aria-hidden="true">
         <div className="mpt-grain" />
       </div>
 
-      <header ref={headerRef} className="mpt-header">
-        <div className="mpt-bar">
-          <button type="button" className="mpt-brand" onClick={() => { setSheet(false); go("home") }} aria-label={brand + ", home"}>
-            <BrandLogo className="mpt-brand-logo" />
-          </button>
-          <nav className="mpt-links" ref={linksRef} aria-label="Sections">
-            <span ref={pillRef} className="mpt-pill" aria-hidden="true" />
-            {navLinks}
-          </nav>
-          <div className="mpt-bar-actions" data-signed-in={signedIn}>
-            <button type="button" className="mpt-cta" onClick={getStarted}>
-              <span>{startLabel}</span>
-            </button>
-            {accountSlot}
-            <button
-              ref={burgerRef}
-              type="button"
-              className="mpt-burger"
-              aria-expanded={sheet}
-              aria-controls={ids.sheet}
-              aria-label={sheet ? "Close menu" : "Open menu"}
-              onClick={() => setSheet((s) => !s)}
-            >
-              <span />
-              <span />
-            </button>
-          </div>
-        </div>
-        <div ref={sheetRef} id={ids.sheet} className="mpt-sheet" data-open={sheet ? "true" : "false"}>
-          <div className="mpt-sheet-inner">
-            <div className="mpt-sheet-panel">
-              {navLinks}
-              <button type="button" className="mpt-cta mpt-cta-wide" onClick={getStarted}>
-                <span>{startLabel}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <main id="landing-content" tabIndex={-1}>
+      <main id="main-content" tabIndex={-1}>
         <section ref={heroRef} className="mpt-hero" aria-labelledby={ids.h1}>
           <h1 id={ids.h1} className="mpt-h1">
-            <span className="mpt-sr">{headline.join(". ")}</span>
+            <span className="mpt-sr">{headline.join(" ")}</span>
             {headline.map((line, i) => (
               <PixelText key={i} text={line} maxWidth={headWidth} />
             ))}
           </h1>
 
-          <p className="mpt-hero-description">Turn client messages into requirements, questions, and a brief your team can review.</p>
+          <p className="mpt-hero-description">Paste a client message to pull out requirements, spot what’s unclear, and create a brief your team can review.</p>
           <div className="mpt-composer-wrap">
             <h2 id={ids.intake} className="mpt-kicker mpt-intake-kicker">
               <i aria-hidden="true" /> New analysis
             </h2>
             <form
               ref={cardRef}
-              className="mpt-composer"
+              className="mpt-composer phase-three-composer"
+              data-tour="client-message"
               data-phase={phase}
               data-nudge={nudge ? "true" : "false"}
               onSubmit={submit}
@@ -1175,10 +1068,12 @@ export default function MosaicPromptTemplate({
                       value={projectName}
                       onChange={(e) => changeProjectName(e.target.value)}
                       disabled={phase !== "idle"}
+                      aria-invalid={Boolean(localError && !projectName.trim())}
+                      aria-describedby={localError && !projectName.trim() ? ids.input + "-error" : undefined}
                     />
                   </div>
                   <div className="mpt-field mpt-enter">
-                    <label htmlFor={ids.input} className="mpt-sr">
+                    <label htmlFor={ids.input} className="mpt-request-label">
                       Client request
                     </label>
                     <textarea
@@ -1189,8 +1084,8 @@ export default function MosaicPromptTemplate({
                       placeholder={prompts[0] || "Paste your client message, email, or project notes..."}
                       value={prompt}
                       onChange={(e) => changePrompt(e.target.value)}
-
-
+                      aria-invalid={Boolean(localError && projectName.trim() && !prompt.trim())}
+                      aria-describedby={localError && projectName.trim() && !prompt.trim() ? ids.input + "-error" : undefined}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e)
                       }}
@@ -1211,7 +1106,14 @@ export default function MosaicPromptTemplate({
                     </ul>
                   )}
                   <div className="mpt-tools mpt-enter">
-                    <div className="mpt-chips" role="radiogroup" aria-label="Project type">
+                    <div className="mpt-chips" role="radiogroup" aria-label="Project type" style={{
+                      "--segment-count": Math.max(1, Math.min(platforms.length, 4)),
+                      "--segment-count-small": Math.max(1, Math.min(platforms.length, 2)),
+                      "--segment-x": platform % 4,
+                      "--segment-y": Math.floor(platform / 4),
+                      "--segment-x-small": platform % 2,
+                      "--segment-y-small": Math.floor(platform / 2),
+                    } as React.CSSProperties}>
                       {platforms.map((p, i) => (
                         <button
                           key={p.label}
@@ -1219,7 +1121,9 @@ export default function MosaicPromptTemplate({
                           role="radio"
                           aria-checked={platform === i}
                           className="mpt-chip"
+                          tabIndex={platform === i ? 0 : -1}
                           onClick={() => setPlatform(i)}
+                          onKeyDown={event => selectPlatform(event, i)}
                         >
                           <PixelIcon name={p.icon} />
                           <span>{p.label}</span>
@@ -1230,7 +1134,7 @@ export default function MosaicPromptTemplate({
                       <div className="mpt-toolbar-options">
                       {example && (
                         <button type="button" className="mpt-load" onClick={loadExample} disabled={phase !== "idle"}>
-                          Load example
+                          <FileText size={14} aria-hidden="true" />Load example
                         </button>
                       )}
                       <div className="mpt-model-wrap">
@@ -1301,11 +1205,15 @@ export default function MosaicPromptTemplate({
                       <button
                         type="submit"
                         className="mpt-send"
+                        onPointerMove={magnetize}
+                        onPointerLeave={resetPointerMotion}
+                        onPointerCancel={resetPointerMotion}
                         aria-label={phase === "building" ? "Opening brief…" : submitLabel ? submitLabel(prompt) : "Analyse request"}
                         disabled={phase === "building"}
                       >
-                        <span>{submitLabel ? submitLabel(prompt) : "Analyse request"}</span>
-                        <PixelIcon name="arrow" />
+                        <span className="magnetic-label">
+                          {submitLabel ? submitLabel(prompt) : "Analyse request"}<ArrowUpRight size={16} aria-hidden="true" />
+                        </span>
                       </button>
                       </div>
                     </div>
@@ -1318,11 +1226,13 @@ export default function MosaicPromptTemplate({
                   <div className="mpt-build-head mpt-enter">
                     <span className="mpt-build-title">Analysing {built.name}</span>
                   </div>
-                  <progress className="mpt-progress mpt-enter" aria-label="Analysing client message" />
                   <p className="mpt-lede">We&rsquo;ll open the brief when the analysis is ready.</p>
                   <div className="mpt-build-foot mpt-enter">
-                    <button type="button" className="mpt-ghost" onClick={() => { onStop?.(); reset(true) }}>
+                    <button ref={stopRef} type="button" className="button secondary" onClick={() => { onStop?.(); reset(true) }}>
                       Stop
+                    </button>
+                    <button type="button" className="button primary mpt-send" data-progress aria-busy="true" disabled>
+                      Analysing request <StateIcon active inactive={ArrowUpRight} selected={LoaderCircle} />
                     </button>
                   </div>
                 </div>
@@ -1375,7 +1285,8 @@ export default function MosaicPromptTemplate({
             <p className="mpt-hint">
               <kbd>Enter</kbd> to analyse <span aria-hidden="true">/</span> <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line
             </p>
-            {(error || localError) && <p className="mpt-error" role="alert">{error || localError}</p>}
+            {!signedIn && !sessionLoading && <button type="button" className="mpt-guest-start" onClick={getStarted}>Start a brief</button>}
+            {(error || localError) && <p id={ids.input + "-error"} className="mpt-error" role="alert">{error || localError}</p>}
           </div>
 
           <button type="button" className="mpt-cue" onClick={() => go("features")} aria-label="Scroll to outputs">
@@ -1383,7 +1294,7 @@ export default function MosaicPromptTemplate({
           </button>
         </section>
 
-        <section ref={featuresRef} className="mpt-section mpt-features" aria-labelledby={ids.feat}>
+        <section ref={featuresRef} id="outputs" tabIndex={-1} className="mpt-section mpt-features" aria-labelledby={ids.feat}>
           <div className="mpt-inner">
             <div className="mpt-sec-head">
               <span className="mpt-kicker">
@@ -1396,11 +1307,8 @@ export default function MosaicPromptTemplate({
               <p className="mpt-lede">{featuresLede}</p>
             </div>
             <ul className="mpt-features-grid">
-              {features.map((f, i) => (
-                <li key={f.title} className="mpt-feature mpt-glass" onPointerMove={tilt} onPointerLeave={untilt}>
-                  <span className="mpt-feature-num" aria-hidden="true">
-                    {String(i + 1).padStart(2, "0")}
-                  </span>
+              {features.map(f => (
+                <li key={f.title} className="mpt-feature">
                   <span className="mpt-feature-icon">
                     <PixelIcon name={f.icon} />
                   </span>
@@ -1415,11 +1323,9 @@ export default function MosaicPromptTemplate({
         <ClarityStoriesSection
           titleId={ids.clarity}
           heading={<PixelText text="From confusion to clarity" className="mpt-sec-title" />}
-          onPointerMove={tilt}
-          onPointerLeave={untilt}
         />
 
-        <section ref={pricingRef} className="mpt-section mpt-pricing" aria-labelledby={ids.price}>
+        <section ref={pricingRef} id="how-it-works" tabIndex={-1} className="mpt-section mpt-pricing" aria-labelledby={ids.price}>
           <div className="mpt-inner">
             <div className="mpt-sec-head">
               <span className="mpt-kicker">
@@ -1437,8 +1343,7 @@ export default function MosaicPromptTemplate({
                   key={p.name}
                   className="mpt-plan mpt-glass"
                   data-featured={p.featured ? "true" : undefined}
-                  onPointerMove={tilt}
-                  onPointerLeave={untilt}
+                  onPointerMove={sheen}
                 >
                   <div className="mpt-plan-head">
                     <h3>{p.name}</h3>
@@ -1449,7 +1354,7 @@ export default function MosaicPromptTemplate({
                     {String(i + 1).padStart(2, "0")}
                     <small>STEP</small>
                   </p>
-                  <button type="button" className={p.featured ? "mpt-solid mpt-plan-cta" : "mpt-ghost mpt-plan-cta"} onClick={() => (onPlanSelect ? onPlanSelect(p, yearly) : go("home", true))}>
+                  <button type="button" className={`button ${p.featured ? "primary" : "secondary"} mpt-plan-cta`} onClick={() => (onPlanSelect ? onPlanSelect(p, yearly) : go("home", true))}>
                     {p.cta}
                   </button>
                   <ul className="mpt-plan-list">
@@ -1465,30 +1370,18 @@ export default function MosaicPromptTemplate({
             </ol>
           </div>
         </section>
+        <div className="mpt-end-brand">
+          <BrandLogo className="mpt-end-logo" />
+        </div>
       </main>
 
       <footer className="mpt-foot">
         <div className="mpt-inner">
           <div className="mpt-foot-row">
             <span className="mpt-foot-brand">
-              <BrandLogo className="mpt-foot-logo" />
               {footerNote}
             </span>
             <nav className="mpt-foot-links" aria-label="Footer navigation">
-              <button type="button" onClick={() => go("features")}>
-                Outputs
-              </button>
-              <button type="button" onClick={() => go("pricing")}>
-                How it works
-              </button>
-              {onOpenLibrary && (
-                <button type="button" onClick={onOpenLibrary}>
-                  Brief Library
-                </button>
-              )}
-              {!signedIn && (
-                <Link to="/login" className="mpt-foot-link">Sign in</Link>
-              )}
               {onOpenWorkspace && (
                 <button type="button" onClick={onOpenWorkspace}>
                   Workspace
@@ -1528,31 +1421,11 @@ const MPT_CSS = `
 .mpt-root[data-sky="webgl"] .mpt-canvas{opacity:1}
 .mpt-grain{position:absolute;inset:0;width:100%;height:100%;background:linear-gradient(180deg,rgba(5,5,6,.55),transparent 18%,transparent 70%,rgba(5,5,6,.6));pointer-events:none}
 
-.mpt-header{position:sticky;top:0;z-index:30;height:0}
-.mpt-bar{position:relative;display:flex;align-items:center;justify-content:space-between;gap:16px;height:72px;padding:0 clamp(18px,4.6vw,64px);transition:background-color .4s ease,box-shadow .4s ease,backdrop-filter .4s ease}
-.mpt-header.is-scrolled .mpt-bar{background:rgba(8,8,10,.56);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);box-shadow:0 1px 0 var(--mpt-line)}
-.mpt-brand{display:inline-flex;align-items:center;gap:11px;font-size:18px;font-weight:600;letter-spacing:-.015em}
-.mpt-brand-logo{flex:none;width:clamp(164px,16vw,202px)}
-.mpt-brand-logo .brand-logo-image{width:100%}
-.mpt-foot-logo{width:146px;flex:none}
-.mpt-foot-logo .brand-logo-image{width:100%}
-.mpt-mark{width:32px;height:32px;transition:transform .5s cubic-bezier(.16,1,.3,1)}
-.mpt-brand:hover .mpt-mark{transform:rotate(-8deg) scale(1.06)}
-.mpt-links{position:relative;margin-inline:auto;display:flex;gap:4px;padding:4px;border-radius:14px;flex:none}
-.mpt-bar-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex:none}
-.mpt-pill{position:absolute;left:0;top:4px;height:calc(100% - 8px);border-radius:10px;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);transition:transform .55s cubic-bezier(.16,1,.3,1),width .55s cubic-bezier(.16,1,.3,1),opacity .3s ease;pointer-events:none}
-.mpt-link{position:relative;padding:8px 13px;font-size:15px;white-space:nowrap;color:rgba(245,245,246,.86);border-radius:10px;transition:color .2s}
-.mpt-link:hover,.mpt-link[aria-current="true"]{color:#fff}
-.mpt-cta{display:grid;place-items:center;height:40px;padding:0 18px;border-radius:12px;font-size:14.5px;font-weight:560;letter-spacing:-.01em;background:linear-gradient(180deg,#3d3d41,#1c1c20);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 0 0 1px rgba(255,255,255,.08),0 6px 18px rgba(0,0,0,.35);transition:filter .2s,transform .2s}
-.mpt-cta:hover{filter:brightness(1.18)}
-.mpt-cta:active{transform:translateY(1px)}
-.mpt-burger{display:none;width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);place-items:center;align-content:center;gap:5px}
-.mpt-burger span{display:block;width:16px;height:1.6px;border-radius:2px;background:#fff;transition:transform .35s cubic-bezier(.16,1,.3,1)}
-.mpt-burger[aria-expanded="true"] span:first-child{transform:translateY(3.3px) rotate(45deg)}
-.mpt-burger[aria-expanded="true"] span:last-child{transform:translateY(-3.3px) rotate(-45deg)}
-.mpt-sheet{display:none}
+.mpt-end-brand{position:relative;z-index:1;display:grid;place-items:center;padding:clamp(28px,5vw,64px) 16px}
+.mpt-end-brand .mpt-end-logo{width:min(84vw,720px)}
+.mpt-end-logo .brand-logo-image{width:100%;height:auto}
 
-.mpt-hero{position:relative;z-index:1;container-type:inline-size;min-height:max(var(--mpt-h),640px);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:clamp(20px,3.6svh,34px);padding:88px clamp(16px,4vw,40px) 48px}
+.mpt-hero{position:relative;z-index:1;container-type:inline-size;min-height:max(var(--mpt-h),640px);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:clamp(20px,3.6svh,34px);padding:60px clamp(16px,4vw,40px) 48px}
 .mpt-h1{display:flex;flex-direction:column;align-items:center;gap:calc(var(--mpt-pxs) * 2);color:#fff;filter:drop-shadow(0 4px 22px rgba(0,0,0,.55));cursor:default}
 .mpt-ptext{height:auto;overflow:visible;fill:currentColor}
 .mpt-h1 .mpt-ptext{width:min(calc(var(--mpt-pxs) * var(--w)),calc(min(100cqi - 32px,1060px) * var(--w) / var(--wmax)))}
@@ -1596,8 +1469,9 @@ const MPT_CSS = `
 .mpt-model .mpt-picon{width:11px;height:11px;fill:var(--mpt-a2)}
 .mpt-chev{width:9px;height:6px;transition:transform .3s}
 .mpt-model[aria-expanded="true"] .mpt-chev{transform:rotate(180deg)}
-.mpt-menu{position:absolute;right:0;bottom:calc(100% + 10px);z-index:5;min-width:200px;padding:6px;border-radius:14px;background:rgba(22,22,26,.94);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),0 18px 50px rgba(0,0,0,.55);transform-origin:90% 100%;animation:mpt-pop .28s cubic-bezier(.16,1,.3,1)}
-@keyframes mpt-pop{from{opacity:0;transform:translateY(6px) scale(.96)}}
+.mpt-menu{position:absolute;right:0;bottom:calc(100% + 10px);z-index:5;width:min(200px,calc(100vw - 16px));max-height:var(--menu-available,none);overflow:auto;overscroll-behavior:contain;padding:6px;border-radius:14px;background:rgba(22,22,26,.94);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),0 18px 50px rgba(0,0,0,.55);translate:var(--menu-shift,0px) 0;transform-origin:var(--menu-origin,90%) bottom;animation:mpt-pop .18s ease-out;--menu-travel:4px}
+.mpt-menu[data-side="below"]{bottom:auto;top:calc(100% + 10px);transform-origin:var(--menu-origin,90%) top;--menu-travel:-4px}
+@keyframes mpt-pop{from{opacity:0;transform:translateY(var(--menu-travel,4px))}}
 .mpt-menu-item{display:flex;width:100%;align-items:baseline;justify-content:space-between;gap:16px;padding:9px 10px;border-radius:9px;font-size:13.5px;text-align:left}
 .mpt-menu-item small{font-size:11.5px;color:#8e9098}
 .mpt-menu-item:hover,.mpt-menu-item:focus-visible{background:rgba(255,255,255,.08)}
@@ -1665,7 +1539,7 @@ const MPT_CSS = `
 .mpt-cue:hover{color:#fff;background:rgba(255,255,255,.06)}
 @keyframes mpt-bob{50%{transform:translateY(5px)}}
 
-.mpt-section{position:relative;z-index:1;padding:clamp(36px,4.8svh,56px) clamp(16px,4vw,40px);scroll-margin-top:68px}
+.mpt-section{position:relative;z-index:1;padding:clamp(24px,3.8svh,42px) clamp(16px,4vw,40px);scroll-margin-top:calc(var(--global-header-height) + 8px)}
 .mpt-inner{width:min(1160px,100%);margin:0 auto;container-type:inline-size}
 .mpt-sec-head{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;margin-bottom:clamp(22px,3.2svh,32px)}
 .mpt-kicker{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:999px;font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#d8dce4;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.11);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
@@ -1677,10 +1551,9 @@ const MPT_CSS = `
 .mpt-glass{--mx:50%;--my:50%;position:relative;border-radius:20px;background:radial-gradient(360px circle at var(--mx) var(--my),rgba(255,255,255,.08),transparent 60%),linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.03)),rgba(12,13,18,.48);backdrop-filter:blur(20px) saturate(140%);-webkit-backdrop-filter:blur(20px) saturate(140%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),inset 0 1px 0 rgba(255,255,255,.12),0 18px 46px rgba(0,0,0,.28);transform-style:preserve-3d;will-change:transform}
 
 .mpt-features-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.mpt-feature{padding:20px 20px 22px;display:flex;flex-direction:column;gap:8px;min-height:156px}
+.mpt-feature{padding:14px 0;display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--mpt-line)}
 .mpt-feature h3{font-size:17.5px;font-weight:600;letter-spacing:-.015em;margin-top:4px;color:#fff}
 .mpt-feature p{font-size:14px;line-height:1.55;color:#cbd0da}
-.mpt-feature-num{position:absolute;top:18px;right:20px;font-size:12px;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.35);letter-spacing:.06em}
 .mpt-feature-icon{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(160deg,rgba(255,255,255,.16),rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.2)}
 .mpt-feature-icon .mpt-picon{width:18px;height:18px;fill:#fff;transition:fill .3s,transform .5s cubic-bezier(.16,1,.3,1)}
 .mpt-feature:hover .mpt-feature-icon .mpt-picon{fill:var(--mpt-a2);transform:scale(1.12)}
@@ -1715,46 +1588,30 @@ const MPT_CSS = `
 .mpt-plan-list li{display:flex;align-items:center;gap:9px;font-size:13.5px;color:#cfd3dc}
 .mpt-plan-list .mpt-picon{width:12px;height:12px;fill:var(--mpt-a2);flex:none}
 
-.mpt-foot{position:relative;z-index:1;padding:32px clamp(16px,4vw,40px) 28px;background:linear-gradient(180deg,transparent,rgba(5,5,6,.8) 45%)}
+.mpt-foot{position:relative;z-index:1;padding:0 clamp(16px,4vw,40px) 10px;background:linear-gradient(180deg,transparent,rgba(5,5,6,.8) 45%)}
 .mpt-foot-row,.mpt-foot-links{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
-.mpt-foot-row{justify-content:space-between;padding-top:20px;border-top:1px solid rgba(255,255,255,.09)}
+.mpt-foot-row{justify-content:space-between;padding-top:9px;border-top:1px solid rgba(255,255,255,.09)}
 .mpt-foot-brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:var(--mpt-mute);font-size:13px}
-.mpt-foot-links :is(a,button){display:inline-flex;align-items:center;min-height:34px;color:var(--mpt-mute);font-size:13.5px}
+.mpt-foot-links :is(a,button){display:inline-flex;align-items:center;min-height:44px;color:var(--mpt-mute);font-size:13.5px}
 .mpt-foot-links :is(a,button):hover{color:#fff;text-decoration:underline;text-underline-offset:3px}
+.mpt-guest-start{position:relative;display:inline-flex;align-items:center;min-height:44px;padding:4px 13px;border-radius:10px;color:rgba(245,245,246,.86);font-size:var(--type-nav);white-space:nowrap;text-decoration:underline;text-underline-offset:4px;transition:color .2s}
+.mpt-guest-start:hover{color:#fff}
 
-@media (max-width:1120px){
-.mpt-bar{padding:0 18px}
-.mpt-brand-logo{width:clamp(146px,15vw,176px)}
-.mpt-link{padding:7px 10px;font-size:14px}
-}
 @media (max-width:980px){
 .mpt-features-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .mpt-story-card{grid-template-columns:minmax(0,1fr);gap:16px;padding:20px}
 .mpt-plans{grid-template-columns:minmax(0,1fr);max-width:540px;margin:0 auto}
-.mpt-links{display:none}
-.mpt-burger{display:grid}
-.mpt-bar{height:64px;gap:8px;padding:0 16px}
-.mpt-brand-logo{width:min(48vw,170px)}
-.mpt-bar-actions{gap:7px}
-.mpt-sheet{display:grid;position:absolute;top:70px;left:14px;right:14px;grid-template-rows:0fr;transition:grid-template-rows .4s cubic-bezier(.16,1,.3,1);pointer-events:none}
-.mpt-sheet[data-open="true"]{grid-template-rows:1fr;pointer-events:auto}
-.mpt-sheet-inner{overflow:hidden;min-height:0}
-.mpt-sheet-panel{display:grid;gap:4px;padding:12px;border-radius:18px;background:rgba(20,20,24,.92);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),0 20px 50px rgba(0,0,0,.5)}
-.mpt-sheet .mpt-link{text-align:left;padding:12px;font-size:16px}
-.mpt-cta-wide{width:100%;margin-top:6px}
 }
 @media (max-width:760px){
-.mpt-hero{min-height:var(--mpt-h);padding:84px 16px 40px;gap:18px;--mpt-pxs:5.5px}
+.mpt-hero{min-height:var(--mpt-h);padding:54px 16px 40px;gap:18px;--mpt-pxs:5.5px}
 .mpt-composer{padding:18px 14px 14px;border-radius:20px}
 .mpt-tools{display:grid;gap:12px;margin-top:16px}
 .mpt-right{justify-content:space-between}
-.mpt-bar-actions .mpt-cta{height:38px;padding-inline:12px;white-space:nowrap;font-size:13px}
 .mpt-features-grid{grid-template-columns:minmax(0,1fr);gap:14px}
 .mpt-feature{min-height:0}
-.mpt-section{padding-block:36px}
+.mpt-section{padding-block:24px}
 .mpt-story-card{padding:16px}
 .mpt-story-stage{padding:6px}
-.mpt-burger{width:var(--control-size);height:var(--control-size)}
 .mpt-done{grid-template-columns:1fr}
 .mpt-device{justify-self:center}
 .mpt-hint{line-height:1.8}
@@ -1762,8 +1619,6 @@ const MPT_CSS = `
 @media (max-width:420px){
 .mpt-chip{height:30px;padding:0 9px 0 8px;font-size:12px}
 .mpt-input{font-size:15px}
-.mpt-brand-logo{width:min(43vw,148px)}
-.mpt-bar-actions[data-signed-in="true"] .mpt-cta{display:none}
 .mpt-load{padding:0 8px}
 }
 

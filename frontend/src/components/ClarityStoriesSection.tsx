@@ -1,10 +1,10 @@
 ﻿import React from "react"
 
+import { resetPointerMotion, tiltIllustration } from "../utils/motion"
+
 export interface ClarityStoriesSectionProps {
   titleId: string
   heading?: React.ReactNode
-  onPointerMove?: (e: React.PointerEvent<HTMLElement>) => void
-  onPointerLeave?: (e: React.PointerEvent<HTMLElement>) => void
 }
 
 interface StorySpec {
@@ -273,25 +273,25 @@ function DefinitionOfDoneIllustration() {
 const STORIES: StorySpec[] = [
   {
     id: "misunderstanding-simulator",
-    tag: "01 · Clarity before build",
+    tag: "Before work starts",
     title: "Misunderstanding Simulator",
-    summary: "Show the client what ambiguous wording could mean and lock in one interpretation before work starts.",
+    summary: "When a request could mean two different things, compare both and ask the client which they meant.",
     beats: ["Original wording", "Plausible meanings", "Confirmed meaning"],
     Illustration: MisunderstandingIllustration,
   },
   {
     id: "scope-time-machine",
-    tag: "02 · Safe scope changes",
+    tag: "When the plan changes",
     title: "Scope Time Machine",
-    summary: "Compare new client asks against what was agreed, approve or reject changes explicitly, and keep earlier versions accessible.",
+    summary: "See what a new request adds or changes, decide whether to accept it, and keep the original agreement for reference.",
     beats: ["Original agreement", "Client change", "Team review", "Approved new version"],
     Illustration: ScopeTimeMachineIllustration,
   },
   {
     id: "definition-of-done",
-    tag: "03 · Proof of completion",
+    tag: "Before handoff",
     title: "Definition of Done",
-    summary: "Turn each requirement into a measurable test backed by evidence and a human sign-off before marking it finished.",
+    summary: "Agree on how to test each requirement, attach proof, and have a reviewer sign off before calling it done.",
     beats: ["Requirement", "Measurable test", "Evidence", "Verified completion"],
     Illustration: DefinitionOfDoneIllustration,
   },
@@ -300,8 +300,6 @@ const STORIES: StorySpec[] = [
 export default function ClarityStoriesSection({
   titleId,
   heading,
-  onPointerMove,
-  onPointerLeave,
 }: ClarityStoriesSectionProps) {
   return (
     <section className="mpt-section mpt-clarity" aria-labelledby={titleId}>
@@ -324,8 +322,6 @@ export default function ClarityStoriesSection({
             <li
               className="mpt-story-card mpt-glass"
               key={id}
-              onPointerMove={onPointerMove}
-              onPointerLeave={onPointerLeave}
             >
               <div className="mpt-story-head">
                 <span className="mpt-story-tag">{tag}</span>
@@ -344,7 +340,10 @@ export default function ClarityStoriesSection({
                   ))}
                 </ol>
               </div>
-              <div className="mpt-story-stage">
+              <div className="mpt-story-stage"
+                onPointerMove={tiltIllustration}
+                onPointerLeave={resetPointerMotion}
+                onPointerCancel={resetPointerMotion}>
                 <Illustration />
               </div>
             </li>

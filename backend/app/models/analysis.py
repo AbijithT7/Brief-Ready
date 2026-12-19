@@ -18,6 +18,7 @@ class Analysis(Base):
     owner: Mapped[str | None] = mapped_column(index=True)
     request_key: Mapped[str | None] = mapped_column(unique=True)
     project_name: Mapped[str]
+    project_type: Mapped[str] = mapped_column(default="Website", server_default=text("'Website'"))
     source_text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(default=lambda: datetime.now(timezone.utc).isoformat())
     updated_at: Mapped[str] = mapped_column(default=lambda: datetime.now(timezone.utc).isoformat())

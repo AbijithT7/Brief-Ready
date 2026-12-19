@@ -1,0 +1,126 @@
+.mpt-root .phase-three-composer {
+  padding: clamp(12px, 2.4vw, 20px);
+  border: 1px solid rgb(169 220 255 / 19%);
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse at 16% 0%, rgb(169 220 255 / 10%), transparent 62%),
+    linear-gradient(170deg, rgb(37 41 50 / 80%), rgb(15 17 22 / 88%));
+  box-shadow: inset 0 1px rgb(255 255 255 / 8%), 0 14px 44px rgb(0 0 0 / 45%);
+}
+
+.phase-three-composer :is(.mpt-project-label, .mpt-request-label) {
+  display: block;
+  color: var(--ink-secondary);
+  font-size: var(--type-label);
+  font-weight: var(--weight-label);
+}
+
+.mpt-root .phase-three-composer .mpt-field {
+  padding: 9px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-input);
+  background: rgb(8 10 15 / 40%);
+}
+
+.mpt-root .phase-three-composer .mpt-field:focus-within {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px rgb(169 220 255 / 20%);
+}
+
+.mpt-root .phase-three-composer .mpt-project-input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+  border-radius: var(--radius-control);
+}
+
+.mpt-root .phase-three-composer .mpt-field:has([aria-invalid="true"]),
+.mpt-root .phase-three-composer .mpt-project-input[aria-invalid="true"] {
+  border-color: var(--button-danger-border);
+}
+
+.mpt-root .phase-three-composer .mpt-input {
+  margin-block-start: 3px;
+  font-size: var(--type-body);
+}
+
+.mpt-root .phase-three-composer .mpt-tools {
+  display: grid;
+  gap: 10px;
+  margin-block-start: 12px;
+}
+
+.mpt-root .phase-three-composer .mpt-chips {
+  --segments: var(--segment-count);
+  --selected-column: var(--segment-x);
+  --selected-row: var(--segment-y);
+  --segment-height: 44px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--segments), minmax(0, 1fr));
+  gap: 0;
+  isolation: isolate;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: rgb(8 10 15 / 36%);
+}
+
+.phase-three-composer .mpt-chips::before {
+  position: absolute;
+  z-index: -1;
+  inset: 3px auto auto 3px;
+  width: calc((100% - 6px) / var(--segments));
+  height: var(--segment-height);
+  border: 1px solid rgb(169 220 255 / 32%);
+  border-radius: var(--radius-control);
+  background: rgb(95 178 242 / 15%);
+  content: "";
+  transform: translate(calc(var(--selected-column) * 100%), calc(var(--selected-row) * var(--segment-height)));
+}
+
+.mpt-root .phase-three-composer .mpt-chip {
+  height: var(--segment-height);
+  justify-content: center;
+  padding: 0 5px;
+  border-radius: var(--radius-control);
+  background: transparent;
+  box-shadow: none;
+}
+
+.phase-three-composer .mpt-chip .mpt-picon { flex: none; }
+.mpt-root .phase-three-composer .mpt-right { justify-content: space-between; gap: 6px; }
+.mpt-root .phase-three-composer :is(.mpt-load, .mpt-model, .mpt-attach) {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--surface-2);
+}
+.mpt-root .phase-three-composer :is(.mpt-load, .mpt-model, .mpt-attach):hover { background: var(--surface-3); }
+.phase-three-composer .mpt-load { display: inline-flex; gap: 6px; }
+.mpt-root .phase-three-composer .mpt-send {
+  min-height: 46px;
+  padding-inline: 14px;
+  box-shadow: 0 4px 18px rgb(169 220 255 / 18%);
+}
+.phase-three-composer .mpt-build-foot { justify-content: flex-end; }
+.phase-three-composer .mpt-send .state-icon { animation: spin 1.2s linear infinite; }
+
+@media (max-width: 540px) {
+  .mpt-root .phase-three-composer .mpt-chips {
+    --segments: var(--segment-count-small);
+    --selected-column: var(--segment-x-small);
+    --selected-row: var(--segment-y-small);
+  }
+  .mpt-root .phase-three-composer .mpt-right { display: grid; gap: 8px; }
+  .phase-three-composer .mpt-toolbar-options { flex-wrap: wrap; }
+  .phase-three-composer .mpt-toolbar-submit { width: 100%; margin-inline-start: 0; }
+  .phase-three-composer .mpt-toolbar-submit .mpt-send { flex: 1; justify-content: center; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .phase-three-composer .mpt-chips::before { transition: transform 180ms ease-out; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phase-three-composer .mpt-send .state-icon,
+  .mpt-root .phase-three-composer[data-nudge="true"] { animation: none; }
+}

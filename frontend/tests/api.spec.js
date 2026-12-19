@@ -342,6 +342,110 @@ test('judge signs in from the landing page, asks the mascot and exports NOIR', a
   await expect(page.getByRole('heading',{name:'Sign in to BriefReady'})).toBeVisible()
 })
 
+test('Abira shows the tour and keeps mobile workspace actions reachable', async ({ page, browser, baseURL }, info) => {
+  await page.goto('/')
+  const launcher = page.getByRole('button', { name: 'Open Abira AI assistant' })
+  await expect(launcher.locator('img')).toHaveCSS('animation-name', 'briefly-launcher-idle')
+  await launcher.click()
+  const chat = page.getByRole('dialog', { name: 'Abira AI assistant' })
+  await expect(chat).toContainText("Hi, I'm Abira. Let's turn messy client requests into clear, actionable briefs.")
+  expect((await chat.boundingBox()).width).toBeLessThan(400)
+  const takeTour = chat.getByRole('button', { name: 'Take tour' })
+  await expect(takeTour).toHaveCSS('text-decoration-line', 'none')
+  await page.screenshot({ path: info.outputPath('briefly-desktop.png') })
+  await takeTour.click()
+  for (const title of [
+    'Start with the client message',
+    'Review confirmed, unclear & missing',
+    'Misunderstanding Simulator',
+    'Ask intelligent follow-up questions',
+    'Scope Time Machine',
+    'Definition of Done',
+  ]) {
+    await expect(chat.getByRole('heading', { name: title })).toBeVisible()
+    if (title !== 'Definition of Done') await chat.getByRole('button', { name: 'Next step' }).click()
+  }
+  await chat.getByRole('button', { name: 'Done!' }).click()
+  await page.keyboard.press('Escape')
+  await expect(chat).toBeHidden()
+  await expect(launcher).toBeFocused()
+
+  const context = await browser.newContext({
+    baseURL, isMobile: true, hasTouch: true, viewport: { width: 390, height: 740 }, reducedMotion: 'reduce',
+  })
+  try {
+    const mobile = await context.newPage()
+    await proxyBackend(mobile)
+    await mobile.goto('/example')
+    const mobileLauncher = mobile.getByRole('button', { name: 'Open Abira AI assistant' })
+    await expect(mobileLauncher.locator('img')).toHaveCSS('animation-name', 'none')
+    await mobileLauncher.tap()
+    const mobileChat = mobile.getByRole('dialog', { name: 'Abira AI assistant' })
+    await expect(mobileChat).toBeVisible()
+    const box = await mobileChat.boundingBox()
+    expect(box.x).toBeGreaterThan(0)
+    expect(box.x + box.width).toBeLessThan(390)
+    expect(box.height).toBeLessThan(740 * .6)
+    expect(await mobile.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+    await mobile.screenshot({ path: info.outputPath('briefly-mobile.png') })
+    await mobile.getByRole('button', { name: 'Export brief', exact: true }).tap()
+    await expect(mobileChat).toBeHidden()
+    await expect(mobile.getByRole('button', { name: 'Close export' })).toBeVisible()
+  } finally {
+    await context.close()
+  }
+})
+
+test('Abira shows a typing indicator while a saved brief reply is pending', async ({ page, request }, info) => {
+  const auth = await registerApi(request)
+  const created = await request.post('http://127.0.0.1:8018/api/analyse', {
+    headers: { Authorization: `Bearer ${auth.token}` },
+    data: { project_name: 'Abira test project', source_text: 'Build a gallery and a contact form.' },
+  })
+  expect(created.ok()).toBeTruthy()
+  const { analysis_id: id } = await created.json()
+  await proxyBackend(page)
+  await page.goto(`/login?next=${encodeURIComponent(`/analyses/${id}`)}`)
+  await loginWithForm(page, auth)
+  await expect(page.getByRole('heading', { name: 'Abira test project' })).toBeVisible()
+
+  let release
+  const responseGate = new Promise(resolve => { release = resolve })
+  await page.route(`**/api/analyses/${id}/assistant`, async route => {
+    await responseGate
+    await route.fulfill({ json: { answer: 'Ask the client how many images they want in the gallery.', mood: 'speaking' } })
+  })
+
+  const launcher = page.getByRole('button', { name: 'Open Abira AI assistant' })
+  await launcher.click()
+  const chat = page.getByRole('dialog', { name: 'Abira AI assistant' })
+  const avatar = chat.locator('.briefly-header-avatar .briefly-avatar')
+  const input = chat.getByRole('textbox', { name: 'Ask Abira a question' })
+  await input.fill('What is unclear?')
+  await input.press('Enter')
+  const indicator = chat.getByText('Abira is reviewing your brief')
+  await expect(indicator).toBeVisible()
+  await expect(avatar).toHaveAttribute('data-mood', 'analysing')
+  await expect(chat.getByRole('button', { name: 'Ask', exact: true })).toBeDisabled()
+  await page.screenshot({ path: info.outputPath('briefly-typing.png') })
+  await chat.getByRole('button', { name: 'Dismiss guide' }).click()
+  await expect(chat).toBeHidden()
+  await launcher.click()
+  await expect(indicator).toBeVisible()
+  release()
+  await expect(chat.getByText('Ask the client how many images they want in the gallery.')).toBeVisible()
+  await expect(indicator).toBeHidden()
+  await expect(avatar).toHaveAttribute('data-mood', 'speaking')
+  await expect(input).toBeEditable()
+
+  await page.unroute(`**/api/analyses/${id}/assistant`)
+  await page.route(`**/api/analyses/${id}/assistant`, route =>
+    route.fulfill({ status: 503, json: { detail: 'Assistant unavailable' } }))
+  await input.fill('What risks remain?')
+  await input.press('Enter')
+  await expect(avatar).toHaveAttribute('data-mood', 'confused')
+})
+
 test('auth forms fit desktop and mobile, and only show friendly auth errors', async ({page}) => {
   await page.route('**/contract-test/api/auth/demo', route =>
     route.fulfill({status: 503, json: {detail: 'Internal demo error'}}))
@@ -363,17 +467,170 @@ test('auth forms fit desktop and mobile, and only show friendly auth errors', as
       expect((await field.boundingBox()).height).toBeGreaterThanOrEqual(44)
     }
     await page.getByRole('button', {name:'Register with your email'}).click()
-    await expect(page.getByRole('heading', {name:'Create your account'})).toBeVisible()
+    await expect(page.getByRole('heading', {name:'Create your account'})).toBeFocused()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
   }
 
   await page.getByRole('button', {name:'Use an existing account'}).click()
+  const passwordField = page.getByLabel('Password', {exact:true})
+  await expect(passwordField).toHaveAttribute('type', 'password')
   await page.getByLabel('Email', {exact:true}).fill('person@example.test')
-  await page.getByLabel('Password', {exact:true}).fill('example-password')
+  await passwordField.fill('example-password')
+  await page.getByRole('button', {name:'Show password', exact:true}).click()
+  await expect(passwordField).toHaveAttribute('type', 'text')
+  await page.getByRole('button', {name:'Hide password', exact:true}).click()
+  await expect(passwordField).toHaveAttribute('type', 'password')
   await page.getByRole('button', {name:'Sign in', exact:true}).click()
   await expect(page.getByRole('alert')).toHaveText('We couldn’t sign you in. Please try again.')
   await page.getByRole('button', {name:'Register with your email'}).click()
   await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByText('At least 12 characters')).toBeVisible()
+  await page.getByLabel('Email', {exact:true}).fill('newperson@example.test')
+  await passwordField.fill('  StrongPass1234!  ')
+  await page.getByRole('button', {name:'Show password', exact:true}).click()
+  await expect(passwordField).toHaveAttribute('type', 'text')
+  await page.getByRole('button', {name:'Create account', exact:true}).click()
+  await expect(page.getByRole('alert')).toHaveText('Remove spaces from the start or end of your password.')
+  await passwordField.fill('newperson@example.test')
+  await page.getByRole('button', {name:'Create account', exact:true}).click()
+  await expect(page.getByRole('alert')).toHaveText('Choose a password different from your email address.')
+  await page.getByRole('button', {name:'Use an existing account'}).click()
+  await expect(passwordField).toHaveAttribute('type', 'password')
+})
+
+test('authentication recovery screens explain availability and preserve the sign-in destination', async ({ page }, info) => {
+  const authPosts = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().includes('/api/auth/')) authPosts.push(request.url())
+  })
+  await page.route('**/contract-test/api/auth/demo', route => route.fulfill({ json: { email: 'demo@example.test', password: null } }))
+
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/login?next=%2Faccount&expired=1')
+    await expect(page.getByText('Your session expired. Sign in to continue.')).toBeVisible()
+    await page.getByRole('link', { name: 'Forgot password?' }).click()
+    await expect(page).toHaveURL(/\/forgot-password\?next=%2Faccount&expired=1$/)
+    await expect(page.getByRole('heading', { name: 'Forgot password?' })).toBeFocused()
+    await expect(page.getByText('Password reset is unavailable')).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveCount(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    await page.screenshot({ path: info.outputPath(`forgot-password-${width}.png`), fullPage: true })
+    await page.getByRole('link', { name: 'Back to sign in' }).click()
+    await expect(page).toHaveURL(/\/login\?next=%2Faccount&expired=1$/)
+  }
+
+  await page.goto('/reset-password?token=sample-placeholder&next=https://example.test/')
+  await expect(page.getByRole('heading', { name: 'Reset password' })).toBeFocused()
+  await page.getByRole('link', { name: 'Back to sign in' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  await page.getByRole('link', { name: 'Back to home' }).click()
+  await expect(page).toHaveURL(/\/$/)
+  expect(authPosts).toEqual([])
+})
+
+test('account redesign shows inline validation, progress and sign-out feedback', async ({ page }, info) => {
+  await proxyBackend(page)
+  await page.goto('/register?next=%2Faccount')
+  const email = page.getByLabel('Email', { exact: true })
+  const password = page.getByLabel('Password', { exact: true })
+  const create = page.getByRole('button', { name: 'Create account', exact: true })
+  await expect(create).toBeEnabled()
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.screenshot({ path: info.outputPath(`register-${width}.png`), fullPage: true })
+  }
+  await create.click()
+  await expect(email).toBeFocused()
+  await expect(email).toHaveAccessibleDescription('Enter your email address.')
+  await email.fill(`review-${crypto.randomUUID()}@example.test`)
+  await password.fill('short')
+  await create.click()
+  await expect(password).toBeFocused()
+  await expect(password).toHaveAttribute('aria-invalid', 'true')
+  await expect(password).toHaveAccessibleDescription(/Choose a password with at least 12 characters/)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.screenshot({ path: info.outputPath(`register-validation-${width}.png`), fullPage: true })
+  }
+  await password.fill(crypto.randomUUID())
+  await expect(password).toHaveAttribute('aria-invalid', 'false')
+  let release
+  let submissions = 0
+  const gate = new Promise(resolve => { release = resolve })
+  const holdRegister = async route => {
+    submissions += 1
+    await gate
+    await route.fallback()
+  }
+  await page.route('**/api/auth/register', holdRegister)
+  await create.click()
+  try {
+    await expect(page.getByRole('button', { name: 'Creating account…' })).toBeDisabled()
+    await page.locator('.account-form').evaluate(form => form.requestSubmit())
+  } finally {
+    release()
+  }
+  await expect(page).toHaveURL(/\/account$/)
+  expect(submissions).toBe(1)
+  await expect(page.getByRole('heading', { name: 'Account settings' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Signed in on this browser')).toBeVisible()
+  const unavailable = route => route.abort('failed')
+  await page.route('**/api/auth/logout', unavailable, { times: 1 })
+  const signOut = page.getByRole('button', { name: 'Sign out', exact: true })
+  await signOut.click()
+  await expect(page.getByRole('alert')).toContainText('Could not sign out')
+  await expect(signOut).toBeEnabled()
+  await signOut.click()
+  await expect(page).toHaveURL(/\/login$/)
+  await expect(page.getByText('You’re signed out.')).toBeVisible()
+})
+
+test('account redesign keeps profile and dropdown usable at desktop, tablet and mobile widths', async ({ page, request }, info) => {
+  const auth = await registerApi(request)
+  await proxyBackend(page)
+  await page.goto('/login')
+  await expect(page.getByRole('button', { name: 'Fill Demo Credentials' })).toBeEnabled()
+  for (const width of [1440, 820, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.screenshot({ path: info.outputPath(`login-${width}.png`), fullPage: true, mask: [page.locator('.account-demo dd')] })
+  }
+  await page.goto('/login?next=%2Faccount')
+  await loginWithForm(page, auth)
+  await expect(page).toHaveURL(/\/account$/)
+  const account = page.getByRole('button', { name: /Account menu/ })
+  const dropdown = page.locator('.account-dropdown')
+  for (const width of [1440, 820, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    const profile = page.getByRole('region', { name: 'Profile' })
+    await expect(profile.getByText(auth.email, { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    await page.screenshot({ path: info.outputPath(`account-${width}.png`), fullPage: true })
+    await account.click()
+    await expect(account).toHaveAttribute('aria-expanded', 'true')
+    const box = await dropdown.boundingBox()
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(width)
+    expect(box.y + box.height).toBeLessThanOrEqual(900)
+    await expect(page.getByRole('menuitem', { name: 'Account Settings' })).toHaveAttribute('aria-current', 'page')
+    await page.screenshot({ path: info.outputPath(`account-menu-${width}.png`) })
+    await page.keyboard.press('Escape')
+    await expect(account).toBeFocused()
+    await expect(dropdown).toBeHidden()
+  }
+  await account.press('ArrowUp')
+  await expect(page.getByRole('menuitem', { name: 'Sign out' })).toBeFocused()
+  await page.keyboard.press('Home')
+  await expect(page.getByRole('menuitem', { name: 'My Workspace' })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(dropdown).toBeHidden()
+  const navigation = page.getByRole('button', { name: 'Open navigation' })
+  await expect(navigation).toBeFocused()
+  await account.click()
+  await navigation.click()
+  await expect(dropdown).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Close navigation' })).toBeVisible()
 })
 
 test('personal account registers, logs out and signs back into its workspace', async ({page}) => {
@@ -425,16 +682,22 @@ test('TEST A: new personal user registers, creates a brief, and keeps session af
   await expect(page).toHaveURL(/\/new$/)
   await page.getByLabel('Project name').pressSequentially('Personal journey brief')
   await expect(page.getByLabel('Project name')).toHaveValue('Personal journey brief')
+  await expect(page.getByRole('radio', { name: 'Website' })).toHaveAttribute('aria-checked', 'true')
   await page.getByRole('radio', { name: 'Mobile app' }).click()
   await expect(page.getByRole('radio', { name: 'Mobile app' })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('radio', { name: 'Website' })).toHaveAttribute('aria-checked', 'false')
+  await expect(page.getByRole('radio', { name: 'Dashboard' })).toHaveAttribute('aria-checked', 'false')
+  await expect(page.getByRole('radio', { name: 'Internal tool' })).toHaveAttribute('aria-checked', 'false')
   await page.getByRole('textbox', { name: 'Client request', exact: true }).fill('Build a project gallery and create a contact form.')
   const analysisRequest = page.waitForRequest('**/api/analyse')
   await page.getByRole('button', { name: 'Analyse request' }).click()
   expect((await analysisRequest).postDataJSON().project_type).toBe('Mobile app')
   await expect(page.getByRole('heading', { name: 'Personal journey brief' })).toBeVisible()
+  await expect(page.getByText('Project type: Mobile app')).toBeVisible()
   await expect(page).toHaveURL(/\/analyses\//)
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Personal journey brief' })).toBeVisible()
+  await expect(page.getByText('Project type: Mobile app')).toBeVisible()
   await expect(page.getByRole('button', { name: /Account menu/ })).toBeVisible()
   await page.goto('/')
   await expect(page.getByRole('button', { name: /Account menu/ })).toBeVisible()
@@ -497,6 +760,16 @@ test('TEST B: returning user restores session, opens My Projects, resumes a brie
   await expect(page.getByRole('heading', { name: 'Sign in to BriefReady' })).toBeVisible()
 })
 
+test('Phase 1 direct demo sign-in persists across refresh', async ({ page }) => {
+  await proxyBackend(page)
+  await page.goto('/login')
+  const demo = page.getByRole('region', { name: 'Demo Credentials' })
+  await demo.getByRole('button', { name: 'Explore demo' }).click()
+  await expect(page).toHaveURL(/\/workspace$/)
+  await page.reload()
+  await expect(page.getByText('Demo account', { exact: true }).first()).toBeVisible()
+})
+
 test('TEST C: demo credentials fill, demo dashboard, refresh persistence and data isolation', async ({ page, request }) => {
   await proxyBackend(page)
   await page.goto('/login')
@@ -546,7 +819,9 @@ test('TEST D: unauthenticated visitor browses public sections and returns to int
   await expect(nav.getByRole('button', { name: 'Outputs' })).toBeVisible()
   await expect(nav.getByRole('button', { name: 'How it works' })).toBeVisible()
   await expect(nav.getByRole('button', { name: 'Brief Library' })).toBeVisible()
-  await expect(nav.getByRole('link', { name: 'Sign in' })).toBeVisible()
+  const header = page.getByRole('banner')
+  await expect(header.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible()
+  await expect(header.getByRole('link', { name: 'Sign up', exact: true })).toHaveAttribute('href', '/register')
   await nav.getByRole('button', { name: 'Outputs' }).click()
   await expect(nav.getByRole('button', { name: 'Outputs' })).toHaveAttribute('aria-current', 'true')
   await nav.getByRole('button', { name: 'How it works' }).click()
@@ -554,6 +829,11 @@ test('TEST D: unauthenticated visitor browses public sections and returns to int
   await expect(page.getByRole('button', { name: 'Start a brief' })).toBeVisible()
   await nav.getByRole('button', { name: 'Brief Library' }).click()
   await expect(page).toHaveURL(/\/library$/)
+  await header.getByRole('link', { name: 'How it works', exact: true }).click()
+  await expect(page).toHaveURL(/\/#how-it-works$/)
+  await expect(nav.getByRole('button', { name: 'How it works' })).toHaveAttribute('aria-current', 'true')
+  await expect(page.locator('#how-it-works')).toBeFocused()
+  await page.goBack()
   await expect(page.getByRole('heading', { name: 'Public examples' })).toBeVisible()
   await page.getByRole('link', { name: 'View example brief' }).click()
   await page.getByRole('button', { name: 'Export brief' }).click()
@@ -579,6 +859,7 @@ test('TEST E: responsive navigation, login, homepage and workspace work on deskt
   const brief = await created.json()
   await proxyBackend(page)
   await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.addInitScript(() => localStorage.setItem('briefready-guide-dismissed', '1'))
   for (const width of [1440, 820, 390, 320]) {
     await page.setViewportSize({ width, height: 844 })
     await page.goto('/')
@@ -588,9 +869,12 @@ test('TEST E: responsive navigation, login, homepage and workspace work on deskt
       const toggle = page.getByRole('button', { name: 'Open menu' })
       await toggle.click()
       await expect(page.locator('.mpt-sheet').getByRole('button', { name: 'Outputs', exact: true })).toBeVisible()
+      if (width <= 370) await expect(page.locator('.mpt-sheet').getByRole('link', { name: 'Sign up', exact: true })).toBeVisible()
+      if (width === 390) await page.screenshot({ path: info.outputPath('home-menu-390.png') })
       await page.keyboard.press('Escape')
       await expect(toggle).toBeFocused()
     }
+    if (width > 370) await expect(page.getByRole('banner').getByRole('link', { name: 'Sign up', exact: true })).toBeVisible()
     const controls = await page.locator('.mpt-tools button, .mpt-hint').evaluateAll(elements =>
       elements.map(element => {
         const { left, right, top, bottom } = element.getBoundingClientRect()
@@ -628,9 +912,17 @@ test('TEST E: responsive navigation, login, homepage and workspace work on deskt
       await expect(mainNav.getByRole('link', { name: 'Brief library' })).toBeHidden()
       await toggle.click()
       await expect(mainNav.getByRole('link', { name: 'Brief library' })).toBeVisible()
+      const outputs = await mainNav.getByRole('link', { name: 'Outputs', exact: true }).boundingBox()
+      const workflow = await mainNav.getByRole('link', { name: 'How it works', exact: true }).boundingBox()
+      expect(outputs.y).toBe(workflow.y)
+      expect(outputs.x).toBeLessThan(workflow.x)
     } else {
       await expect(mainNav.getByRole('link', { name: 'Brief library' })).toBeVisible()
     }
+    const appHeader = page.getByRole('banner')
+    await expect(appHeader.getByRole('link', { name: 'Start a Brief', exact: true })).toHaveAttribute('href', '/new')
+    await expect(appHeader.getByRole('link', { name: 'Sign up', exact: true })).toHaveCount(0)
+    if (width === 390) await page.screenshot({ path: info.outputPath('workspace-menu-390.png') })
     await page.getByRole('button', { name: /Account menu/ }).click()
     const box = await page.locator('.account-dropdown').boundingBox()
     expect(box.x).toBeGreaterThanOrEqual(0)
@@ -640,13 +932,38 @@ test('TEST E: responsive navigation, login, homepage and workspace work on deskt
     await page.getByRole('link', { name: 'Responsive workspace' }).click()
     await expect(page).toHaveURL(new RegExp(brief.analysis_id + '$'))
     await expect(page.getByRole('heading', { name: 'Responsive workspace' })).toBeVisible()
+    await page.screenshot({ path: info.outputPath(`requirements-${width}.png`) })
     await page.getByRole('navigation', { name: 'Brief sections' }).getByRole('button', { name: /^Questions/ }).click()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await page.screenshot({ path: info.outputPath(`workspace-${width}.png`) })
   }
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/')
+    const header = page.getByRole('banner')
+    await expect(header.getByRole('button', { name: 'Start a Brief', exact: true })).toBeVisible()
+    await expect(header.getByRole('button', { name: /Account menu/ })).toBeVisible()
+    await expect(header.getByRole('link', { name: 'Sign up', exact: true })).toHaveCount(0)
+    await page.screenshot({ path: info.outputPath(`signed-in-home-${width}.png`) })
+  }
 })
 
-test('Scope Time Machine is accessible from an authenticated saved brief', async ({ page, request }) => {
+async function checkReviewWidths(page, region, info, name) {
+  const originalSize = page.viewportSize()
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    const bounds = await region.boundingBox()
+    expect(bounds.x).toBeGreaterThanOrEqual(0)
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width)
+    expect(await region.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    if (width === 390 || width === 1440) {
+      await page.screenshot({ path: info.outputPath(`phase-4-${name}-${width}.png`) })
+    }
+  }
+  if (originalSize) await page.setViewportSize(originalSize)
+}
+
+test('Scope Time Machine is accessible from an authenticated saved brief', async ({ page, request }, info) => {
   const auth = await registerApi(request)
   const created = await request.post('http://127.0.0.1:8018/api/analyse', {
     headers: { Authorization: 'Bearer ' + auth.token },
@@ -669,10 +986,30 @@ test('Scope Time Machine is accessible from an authenticated saved brief', async
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: /Publish approved scope baseline/ }).click()
   await expect(dialog.getByText('Approved scope · version 1')).toBeVisible()
-  await dialog.getByRole('textbox', { name: 'New client message to compare with approved scope' }).fill('Add a search widget.')
+  const updateField = dialog.getByRole('textbox', { name: 'New client message to compare with approved scope' })
+  await expect(updateField).toBeFocused()
+  await updateField.fill('Add a search widget.')
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await page.route('**/scope/submissions', async route => {
+    if (route.request().method() === 'POST') await gate
+    await route.fallback()
+  })
   await dialog.getByRole('button', { name: 'Analyse scope update' }).click()
+  try {
+    await expect(dialog.getByRole('button', { name: 'Analysing update…' })).toHaveAttribute('aria-busy', 'true')
+  } finally {
+    release()
+  }
+  await expect(dialog.getByRole('button', { name: 'Review 1 pending change' })).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: 'Review proposed changes' })).toBeFocused()
+  await dialog.getByRole('button', { name: 'Review 1 pending change' }).click()
+  await expect(dialog.getByRole('heading', { name: 'Review proposed changes' })).toBeFocused()
+  await checkReviewWidths(page, dialog, info, 'scope')
   await dialog.getByRole('button', { name: 'Approve', exact: true }).click()
   await expect(dialog.getByText('Approved scope · version 2')).toBeVisible()
+  await dialog.getByText('Approved version timeline (2)').click()
+  await expect(dialog.locator('.review-timeline').getByRole('button', { name: 'View v1' })).toBeVisible()
   await dialog.getByLabel('Scope version').selectOption('1')
   await expect(dialog.getByText('Approved scope · version 1')).toBeVisible()
   await expect(dialog.locator('.scope-requirements')).not.toContainText('search widget')
@@ -778,7 +1115,7 @@ test('sign-out synchronizes tabs and a delayed 401 cannot clear another account 
   await other.unroute('**/api/auth/logout', unavailable)
   await other.getByRole('menuitem', { name: 'Sign out' }).click()
   await expect(other.getByRole('heading', { name: 'Sign in to BriefReady' })).toBeVisible()
-  await expect(page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('banner').getByRole('link', { name: 'Sign in', exact: true })).toBeVisible()
   await loginWithForm(other, second)
   await expect(other).toHaveURL(/\/workspace$/)
   await page.getByRole('button', { name: /Account menu/ }).click()
@@ -788,7 +1125,7 @@ test('sign-out synchronizes tabs and a delayed 401 cannot clear another account 
   await expect(page.getByText(second.email, { exact: true })).toBeVisible()
 })
 
-test('Misunderstanding Simulator compares options and sends confirmed answers to scope review', async ({ page, request }) => {
+test('Misunderstanding Simulator compares options and sends confirmed answers to scope review', async ({ page, request }, info) => {
   const auth = await registerApi(request)
   const headers = { Authorization: 'Bearer ' + auth.token }
   const source = 'Build a modern homepage.'
@@ -815,6 +1152,7 @@ test('Misunderstanding Simulator compares options and sends confirmed answers to
   await expect(interactive.getByText('Material scope impact')).toBeVisible()
   const [left, right] = await Promise.all([editorial.boundingBox(), interactive.boundingBox()])
   expect(left.x + left.width).toBeLessThan(right.x)
+  await checkReviewWidths(page, dialog, info, 'simulator')
   await dialog.getByRole('button', { name: 'Reject all interpretations' }).click()
   await expect(dialog.getByText('All interpretations rejected')).toBeVisible()
   await editorial.getByRole('button', { name: 'Select interpretation', exact: true }).click()
@@ -825,6 +1163,9 @@ test('Misunderstanding Simulator compares options and sends confirmed answers to
   await page.setViewportSize({ width: 390, height: 844 })
   const [top, bottom] = await Promise.all([editorial.boundingBox(), interactive.boundingBox()])
   expect(top.y + top.height).toBeLessThan(bottom.y)
+  await dialog.getByRole('button', { name: 'Go to client answer' }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Actual client answer' })).toBeFocused()
+  await page.screenshot({ path: info.outputPath('simulator-mobile.png') })
   await dialog.getByRole('textbox', { name: 'Actual client answer' }).fill('Use the existing typography and keep the hero static.')
   await dialog.getByRole('button', { name: 'Record client answer' }).click()
   await expect(dialog.getByText('Client answer recorded')).toBeVisible()
@@ -839,12 +1180,43 @@ test('Misunderstanding Simulator compares options and sends confirmed answers to
   await expect(scope.locator('.scope-requirements')).toContainText('Use the existing typography and keep the hero static.')
 })
 
-test('Definition of Done verifies a deliverable and flags it when approved scope changes', async ({ page, request }) => {
+test('Misunderstanding Simulator card opens ambiguity analysis view and export avoids duplicate deliverables', async ({ page, request }) => {
+  const auth = await registerApi(request)
+  const headers = { Authorization: 'Bearer ' + auth.token }
+  const created = await request.post('http://127.0.0.1:8018/api/analyse', {
+    headers,
+    data: { project_name: 'Northline ambiguity check', source_text: 'Build a modern homepage.', project_type: 'Website' },
+  })
+  expect(created.ok()).toBeTruthy()
+  const brief = await created.json()
+
+  await proxyBackend(page)
+  await page.goto(`/analyses/${brief.analysis_id}`)
+  await loginWithForm(page, auth)
+
+  await page.locator('[data-tour="simulator"]').click()
+  await expect(page.getByRole('navigation', { name: 'Brief sections' }).getByRole('button', { name: /^Vague terms/ })).toHaveAttribute('aria-current', 'page')
+  const dialog = page.getByRole('dialog', { name: 'Misunderstanding Simulator' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('article').filter({ hasText: 'Editorial homepage' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close simulator' }).click()
+  await expect(page.getByRole('heading', { name: /Vague terms & ambiguity/ })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Export brief' }).click()
+  const preview = page.getByLabel('Markdown preview')
+  await expect(preview).toBeVisible()
+  const md = await preview.inputValue()
+  expect(md).toContain('Project type: Website')
+  const deliverableHeadings = md.match(/^## Deliverables \/ .+$/gm) || []
+  expect(new Set(deliverableHeadings).size).toBe(deliverableHeadings.length)
+})
+
+test('Definition of Done verifies a deliverable and flags it when approved scope changes', async ({ page, request }, info) => {
   const auth = await registerApi(request)
   await proxyBackend(page)
   await page.goto('/login')
   await loginWithForm(page, auth)
-  await page.getByRole('link', { name: 'Start a New Brief', exact: true }).click()
+  await page.getByRole('banner').getByRole('link', { name: 'Start a Brief', exact: true }).click()
   await page.getByLabel('Project name').fill('Verification brief')
   await page.getByRole('textbox', { name: 'Client request', exact: true }).fill('Display 6 projects on the homepage.')
   await page.getByRole('button', { name: 'Analyse request' }).click()
@@ -876,6 +1248,8 @@ test('Definition of Done verifies a deliverable and flags it when approved scope
   await edited.getByRole('button', { name: 'Attach evidence' }).click()
   await edited.getByRole('button', { name: 'Submit for review' }).click()
   await expect(edited.getByText('Needs Review', { exact: true })).toBeVisible()
+  await edited.getByLabel('Review note (required for failure)').scrollIntoViewIfNeeded()
+  await checkReviewWidths(page, checks, info, 'definition-of-done')
   await edited.getByLabel('Review note (required for failure)').fill('One project card is missing.')
   await edited.getByRole('button', { name: 'Mark failed' }).click()
   await expect(edited.getByText('Failed', { exact: true })).toBeVisible()
@@ -908,7 +1282,10 @@ test('Definition of Done verifies a deliverable and flags it when approved scope
   await expect(replacement.getByText('Not Started', { exact: true })).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(checks.getByRole('progressbar', { name: 'Acceptance verification progress' })).toBeVisible()
+  console.log('OVERFLOWERS:', await page.evaluate(() => [...document.querySelectorAll('*')].filter(el => el.getBoundingClientRect().right > 390).map(el => ({ tag: el.tagName, cls: el.className, right: Math.round(el.getBoundingClientRect().right), text: (el.innerText || '').slice(0, 40) })).slice(0, 10)))
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await replacement.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: info.outputPath('acceptance-mobile.png') })
 })
 
 test('extraction, Scope Time Machine, Misunderstanding Simulator, and Definition of Done show distinct provider errors and preserve user data', async ({ page, request }) => {
@@ -931,7 +1308,7 @@ test('extraction, Scope Time Machine, Misunderstanding Simulator, and Definition
   await loginWithForm(page, auth)
 
   // 1. Extraction failure preserves typed draft and shows rate-limit detail.
-  await page.getByRole('link', { name: 'Start a New Brief', exact: true }).click()
+  await page.getByRole('banner').getByRole('link', { name: 'Start a Brief', exact: true }).click()
   await page.route('**/contract-test/api/analyse', route => route.fulfill({
     status: 429,
     json: { detail: "Gemini's rate limit or quota was reached. Please try again later." },

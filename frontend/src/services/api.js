@@ -82,13 +82,18 @@ export async function createAnalysis({ project_name, source_text, project_type }
     return data.analysis_id
   }
   const duplicate = listMockStored().find(
-    entry => entry.project_name?.trim() === trimmedName && entry.source_text?.trim() === source_text.trim(),
+    entry => entry.project_name?.trim() === trimmedName
+      && entry.source_text?.trim() === source_text.trim()
+      && (entry.project_type || 'Website') === (project_type || 'Website'),
   )
   if (duplicate) return duplicate.analysis_id
   const id = newId()
-  const data = isExampleSource(source_text) ? makeExample(id, trimmedName, source_text) : {
-    analysis_id: id, project_name: trimmedName, source_text, demo_kind: 'draft', items: [], vague_terms: [], questions: [], checklist: [],
-  }
+  const data = isExampleSource(source_text)
+    ? { ...makeExample(id, trimmedName, source_text), project_type: project_type || 'Website' }
+    : {
+        analysis_id: id, project_name: trimmedName, project_type: project_type || 'Website',
+        source_text, demo_kind: 'draft', items: [], vague_terms: [], questions: [], checklist: [],
+      }
   data.checklist = generateLocalDeliverables(data)
   const now = new Date().toISOString()
   writeStored(recordKey(id), { ...data, created_at: now, updated_at: now })
@@ -199,7 +204,7 @@ export async function exportAnalysis(analysis, notes, signal) {
   const markdown = typeof data === 'string' ? data : data?.markdown
   if (!markdown?.trim()) throw new Error('The analysis service returned an empty export.')
   // Newer API versions include the persisted checklist; retain local fallback for older servers.
-  const hasChecklist = /^## (?:Deliverables(?:[ \t]*\/|[ \t]+checklist)|Deliverable checklist)[ \t]*\r?$/im.test(markdown)
+  const hasChecklist = /^## (?:Deliverables(?:[ \t]*\/[^\r\n]*|[ \t]+checklist)|Deliverable checklist)[ \t]*\r?$/im.test(markdown)
   if (hasChecklist) return markdown
   return markdown.trimEnd() + '\n\n' + checklistMarkdown(analysis, notes, 'Deliverables checklist') + '\n'
 }
@@ -357,5 +362,11 @@ export function updateAcceptanceCriterion(id, criterion, action, fields = {}) {
 export function attachCriterionEvidence(id, criterion, fields) {
   return request(`${criteriaPath(id)}/${pathId(criterion.id)}/evidence`, {
     method: 'POST', body: { expected_revision: criterion.revision, ...fields },
+  })
+}
+
+export function askProjectAssistant(analysisId, question, signal) {
+  return request(`/api/analyses/${pathId(analysisId)}/assistant`, {
+    method: 'POST', body: { question }, signal,
   })
 }

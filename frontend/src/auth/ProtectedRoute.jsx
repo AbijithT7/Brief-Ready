@@ -1,7 +1,7 @@
 import { Fragment } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { ErrorMessage, Loading } from '../components/States'
+import AuthSessionState from './AuthSessionState'
 
 export default function ProtectedRoute({ children }) {
   const { status, user, mockMode, refresh, expired } = useAuth()
@@ -9,13 +9,8 @@ export default function ProtectedRoute({ children }) {
 
   if (mockMode) return children
 
-  if (status === 'loading') {
-    return (
-      <div className="panel"><Loading>Restoring your session…</Loading></div>
-    )
-  }
-  if (status === 'unavailable') {
-    return <ErrorMessage message="We couldn’t verify your session. Check your connection and try again." retry={refresh} />
+  if (status === 'loading' || status === 'unavailable') {
+    return <AuthSessionState loading={status === 'loading'} retry={refresh} />
   }
 
   if (status !== 'authenticated') {

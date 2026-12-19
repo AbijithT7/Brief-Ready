@@ -59,8 +59,8 @@ def test_additive_migration_preserves_legacy_rows(tmp_path):
         c.execute(text('CREATE TABLE clarification_questions (id VARCHAR PRIMARY KEY)'))
     migrate(engine); migrate(engine)
     with engine.connect() as c:
-        row=c.execute(text('SELECT project_name, source_text, checklist FROM analyses')).one()
-        assert tuple(row)==('Legacy project','Original source','[]')
+        row=c.execute(text('SELECT project_name, source_text, checklist, project_type FROM analyses')).one()
+        assert tuple(row)==('Legacy project','Original source','[]','Website')
     engine.dispose()
 
 

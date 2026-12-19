@@ -15,7 +15,7 @@ function formatTimestamp(iso) {
     : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-function Question({ q, busy, save, openItem, linked, compare }) {
+function Question({ q, busy, save, openItem, linked, compare, comparisonLoading }) {
   const [answer, setAnswer] = useState(q.answer || '')
   const [prevAnswer, setPrevAnswer] = useState(q.answer || '')
   const [notice, setNotice] = useState('')
@@ -69,6 +69,16 @@ function Question({ q, busy, save, openItem, linked, compare }) {
           View linked requirement <ArrowUpRight size={13} />
         </button>
       )}
+      {compare && <div className="question-compare">
+        <div>
+          <strong>Misunderstanding Simulator</strong>
+          <p>Compare plausible meanings before confirming the client’s answer.</p>
+        </div>
+        <button type="button" className="button secondary small" onClick={comparisonLoading ? undefined : compare} disabled={busy}
+          aria-disabled={comparisonLoading || undefined}>
+          Compare interpretations <ArrowUpRight size={14} />
+        </button>
+      </div>}
       <label className="field question-answer-field">
         <span>{resolution === 'resolved' ? 'Saved answer (editable)' : 'Your answer'}</span>
         <textarea
@@ -95,9 +105,6 @@ function Question({ q, busy, save, openItem, linked, compare }) {
         <button type="button" className="button secondary small" onClick={copyQuestion}>
           <Copy size={14} />Copy Question
         </button>
-        {compare && <button type="button" className="button secondary small" onClick={compare} disabled={busy}>
-          Compare interpretations
-        </button>}
       </div>
       {notice && <p className="small-text question-notice" role="status">{notice}</p>}
       {!!q.history?.length && (
@@ -125,15 +132,17 @@ export default function QuestionsPanel({
     signal => analysisId && hasAmbiguity ? getSimulationCandidates(analysisId, signal) : [],
     [analysisId, hasAmbiguity],
   )
-  const { data, error, retry } = useResource(loadCandidates)
-  const candidates = new Map((data || []).map(candidate => [candidate.question.id, candidate]))
+  const { data, loading, error, retry } = useResource(loadCandidates)
+  const [previousCandidates, setPreviousCandidates] = useState([])
+  if (data && previousCandidates !== data) setPreviousCandidates(data)
+  const candidates = new Map((data ?? (loading ? previousCandidates : [])).map(candidate => [candidate.question.id, candidate]))
   const sorted = [...questions].sort((a, b) => a.priority.localeCompare(b.priority))
   return (
-    <section className="panel" aria-labelledby="questions-title">
+    <section className="panel" aria-labelledby="questions-title" data-tour="questions">
       <div className="panel-heading">
         <div className="icon-heading">
           <span className="icon-tile"><MessagesSquare size={18} /></span>
-          <h2 id="questions-title"><PixelHeading>Clarifications</PixelHeading></h2>
+          <h2 id="questions-title" tabIndex={-1}><PixelHeading>Clarifications</PixelHeading></h2>
         </div>
         <span className="count">{questions.length}</span>
       </div>
@@ -149,6 +158,7 @@ export default function QuestionsPanel({
               openItem={openItem}
               linked={items.some(i => i.id === q.related_item_id)}
               compare={candidates.has(q.id) ? () => setComparison(candidates.get(q.id)) : null}
+              comparisonLoading={loading}
             />
           ))
         ) : (
@@ -158,6 +168,7 @@ export default function QuestionsPanel({
         )}
       </div>
       {comparison && <MisunderstandingSimulator analysisId={analysisId} candidate={comparison} items={items}
+        onOpenRequirement={id => { setComparison(null); openItem(id) }}
         onClose={() => { setComparison(null); retry() }}
         onQuestionUpdate={onQuestionUpdate}
         onScopeReview={submissionId => { setComparison(null); retry(); onScopeReview(submissionId) }} />}

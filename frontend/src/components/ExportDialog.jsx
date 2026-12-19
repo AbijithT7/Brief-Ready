@@ -6,6 +6,7 @@ import { useResource } from '../hooks/useResource'
 import { exportAnalysis, savePdf } from '../services/api'
 import { markdownFilename, pdfFilename } from '../utils/review'
 import { ErrorMessage, Loading } from './States'
+import StateIcon from './StateIcon'
 
 export default function ExportDialog({ analysis, notes, onClose }) {
   const { isAuthenticated, mockMode } = useAuth()
@@ -103,7 +104,8 @@ export default function ExportDialog({ analysis, notes, onClose }) {
               Print-ready brief containing executive summary, objectives, approved requirements, scope &amp; exclusions, resolved and unresolved clarifications, budget &amp; timeline, categorised deliverables, and source evidence.
             </p>
           </div>
-          {isAuthenticated || mockMode ? <button type="button" className="button primary" disabled={pdfBusy} onClick={pdf}>
+          {isAuthenticated || mockMode ? <button type="button" className="button primary" disabled={pdfBusy}
+            data-progress aria-busy={pdfBusy} onClick={pdf}>
             <Download size={16} />{pdfBusy ? 'Generating PDF…' : 'Download PDF'}
           </button> : <Link className="button primary" to={`/login?next=${encodeURIComponent(pathname + search)}`}>
             Sign in to download PDF
@@ -118,7 +120,7 @@ export default function ExportDialog({ analysis, notes, onClose }) {
             </div>
             <div className="inline-actions">
               <button type="button" className="button secondary small" disabled={!markdown} onClick={copy}>
-                {notice === 'Markdown copied.' ? <Check size={14} /> : <Copy size={14} />}Copy Markdown
+                <StateIcon active={notice === 'Markdown copied.'} inactive={Copy} selected={Check} size={14} />Copy Markdown
               </button>
               <button type="button" className="button secondary small" disabled={!markdown} onClick={downloadMd}>
                 <Download size={14} />Download .md
@@ -146,7 +148,9 @@ export default function ExportDialog({ analysis, notes, onClose }) {
       </div>
 
       <div className="export-actions">
-        <span className="small-text" role="status">{notice}</span>
+        <span className="small-text" role="status">
+          <span key={notice} className={notice && !pdfBusy ? 'motion-confirm confirmation-text' : undefined}>{notice}</span>
+        </span>
         <button type="button" className="button secondary" onClick={onClose}>Done</button>
       </div>
     </dialog>

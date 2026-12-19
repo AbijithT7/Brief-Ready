@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { CheckCircle2, ClipboardCheck, FileText } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { useResource } from '../hooks/useResource'
 import {
@@ -9,6 +10,7 @@ import { ErrorMessage, Loading } from './States'
 const statuses = {
   not_started: 'Not Started', in_progress: 'In Progress', needs_review: 'Needs Review', passed: 'Passed', failed: 'Failed',
 }
+const criterionTones = { not_started: 'neutral', in_progress: 'active', needs_review: 'pending', passed: 'positive', failed: 'negative' }
 const events = {
   generate: 'Draft generated', edit_definition: 'Criterion edited', approve_definition: 'Criterion approved',
   start: 'Verification started', attach_evidence: 'Evidence attached', submit: 'Submitted for review',
@@ -27,15 +29,28 @@ function Criterion({ criterion, busy, change, attach, openScope, actorLabel, tas
   const lastRejection = criterion.history.findLastIndex(event => event.action === 'reject')
   const canSubmit = criterion.history.slice(lastRejection + 1).some(event => event.action === 'attach_evidence')
   const linkedTasks = tasks.filter(task => criterion.deliverable_ids.includes(task.id))
+  const decision = criterion.history.findLast(event => event.action === 'approve' || event.action === 'reject')
+  const stage = status === 'not_started' ? (approval ? 1 : 0)
+    : status === 'in_progress' ? 1 : status === 'needs_review' ? 2 : 3
 
   return <article className="question-card acceptance-criterion">
     <header className="question-header-row">
       <h4 className="question-title">{criterion.title}</h4>
-      <span className="count">{statuses[status]}</span>
+      <span className="review-badge criterion-status" data-status={status} data-tone={criterionTones[status]}>{statuses[status]}</span>
     </header>
+    <div className="review-criterion-requirement">
+      <strong>Requirement</strong>
+      <p>{criterion.requirement.description}</p>
+    </div>
     <p className="small-text">
       Scope version {criterion.scope_version} · {approval ? 'Criterion approved' : status === 'not_started' ? 'Proposed criterion' : 'Existing criterion'}
+      {decision && (status === 'passed' || status === 'failed') && <> · Reviewed by {actorLabel(decision.by)}</>}
     </p>
+    {!impact && <ol className="criterion-stages" aria-label="Verification stages">
+      {['Define', 'Verify', 'Review', 'Decision'].map((label, index) => (
+        <li key={label} aria-current={stage === index ? 'step' : undefined} data-complete={index < stage}>{label}</li>
+      ))}
+    </ol>}
     {impact && <div className="acceptance-impact">
       <p><strong>{impact.classification === 'removed' ? 'Removed from approved scope' : 'Re-verification needed'}</strong> · Scope version {impact.scope_version}</p>
       <button type="button" className="text-button" onClick={() => openScope(impact.submission_id)}>View approved scope change</button>
@@ -57,13 +72,12 @@ function Criterion({ criterion, busy, change, attach, openScope, actorLabel, tas
           <button type="button" className="button secondary small" disabled={busy} onClick={() => setEditing(null)}>Cancel</button>
         </div>
       </form>
-    ) : <dl className="acceptance-fields">
+    ) : <dl className="acceptance-fields criterion-test">
       <div><dt>Verification steps</dt><dd>{criterion.verification_steps}</dd></div>
       <div><dt>Expected result</dt><dd>{criterion.expected_result}</dd></div>
     </dl>}
     <details>
       <summary>Requirement and source evidence</summary>
-      <p>{criterion.requirement.description}</p>
       {source ? <>
         <blockquote>{source.quote}</blockquote>
         <p className="small-text">{source.kind === 'approved_clarification' ? 'Approved client clarification' : 'Original client message'}</p>
@@ -78,17 +92,23 @@ function Criterion({ criterion, busy, change, attach, openScope, actorLabel, tas
         ? <button type="button" className="button primary small" disabled={busy} onClick={() => change(criterion, 'start')}>Start verification</button>
         : <button type="button" className="button primary small" disabled={busy} onClick={() => change(criterion, 'approve_definition')}>Approve criterion</button>}
     </div>}
-    {criterion.evidence.length > 0 && <details>
-      <summary>Verification evidence ({criterion.evidence.length})</summary>
+    {criterion.evidence.length > 0 && <details className="review-verification-evidence">
+      <summary><FileText size={15} aria-hidden="true" /> Verification evidence ({criterion.evidence.length})</summary>
       <ul className="acceptance-fields">
         {criterion.evidence.map(entry => <li key={entry.id}>
           <strong>{entry.label}</strong>
           {entry.notes && <p>{entry.notes}</p>}
-          {entry.url && <a className="text-button" href={entry.url} target="_blank" rel="noreferrer">Open evidence link</a>}
+          {entry.url && <a className="text-button" href={entry.url} target="_blank" rel="noreferrer">Open evidence link<span className="sr-only"> (new tab)</span></a>}
           <p className="small-text">{actorLabel(entry.attached_by)} · {timestamp(entry.attached_at)}</p>
         </li>)}
       </ul>
     </details>}
+    {decision && (status === 'passed' || status === 'failed') && <div className="review-signoff" data-tone={criterionTones[status]}>
+      <CheckCircle2 size={16} aria-hidden="true" />
+      <div><strong>Human review recorded</strong>
+        <p>{actorLabel(decision.by)} · {timestamp(decision.at)}</p>
+      </div>
+    </div>}
     {!impact && status === 'in_progress' && <>
       <form className="acceptance-fields" onSubmit={event => {
         event.preventDefault()
@@ -101,6 +121,7 @@ function Criterion({ criterion, busy, change, attach, openScope, actorLabel, tas
           <button type="submit" className="button secondary small" disabled={busy || !label.trim() || !(notes.trim() || url.trim())}>Attach evidence</button>
           <button type="button" className="button primary small" disabled={busy || !canSubmit} onClick={() => change(criterion, 'submit')}>Submit for review</button>
         </div>
+        {!canSubmit && <p className="small-text">Attach verification evidence before submitting for review.</p>}
       </form>
     </>}
     {!impact && status === 'needs_review' && <div className="acceptance-fields">
@@ -109,7 +130,7 @@ function Criterion({ criterion, busy, change, attach, openScope, actorLabel, tas
       </label>
       <div className="inline-actions">
         <button type="button" className="button primary small" disabled={busy} onClick={() => change(criterion, 'approve', { note: reviewNote.trim() || null })}>Mark passed</button>
-        <button type="button" className="button secondary small" disabled={busy || !reviewNote.trim()} onClick={() => change(criterion, 'reject', { note: reviewNote.trim() })}>Mark failed</button>
+        <button type="button" className="button destructive small" disabled={busy || !reviewNote.trim()} onClick={() => change(criterion, 'reject', { note: reviewNote.trim() })}>Mark failed</button>
         <button type="button" className="button secondary small" disabled={busy} onClick={() => change(criterion, 'start')}>Return to verification</button>
       </div>
     </div>}
@@ -133,7 +154,9 @@ function Criterion({ criterion, busy, change, attach, openScope, actorLabel, tas
 export default function AcceptanceCriteria({ analysisId, tasks, scopeOpen, openScope }) {
   const { user } = useAuth()
   const [selectedId, select] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [operation, setOperation] = useState(null)
+  const busy = operation !== null
+  const generating = operation === 'generate'
   const [failure, setFailure] = useState(null)
   const [clarification, setClarification] = useState(null)
   const load = useCallback(async signal => {
@@ -152,25 +175,31 @@ export default function AcceptanceCriteria({ analysisId, tasks, scopeOpen, openS
   const current = criteria.filter(row => !row.scope_impact)
   const historical = criteria.filter(row => row.scope_impact)
   const passed = current.filter(row => row.status === 'passed').length
+  const inReview = current.filter(row => row.status === 'needs_review').length
+  const failed = current.filter(row => row.status === 'failed').length
+  const inProgress = current.length - passed - inReview - failed
   const ready = new Set(current.map(row => row.requirement_id))
   const targets = scope?.requirements.filter(row => !ready.has(row.id)) ?? []
   const target = targets.find(row => row.id === selectedId) ?? targets[0]
 
-  async function run(operation) {
-    setBusy(true)
+  async function run(work, kind = 'save') {
+    setOperation(kind)
     setFailure(null)
     try {
-      await operation()
+      await work()
       retry()
     } catch (err) {
       setFailure(err)
     } finally {
-      setBusy(false)
+      setOperation(null)
     }
   }
 
-  return <section className="acceptance-section panel-padding" aria-labelledby="acceptance-title">
-    <h3 id="acceptance-title" className="deliverable-category-heading">Acceptance criteria</h3>
+  return <section className="acceptance-section panel-padding" id="acceptance-criteria" tabIndex={-1} aria-label="Acceptance criteria">
+    <header className="workspace-feature-heading">
+      <h3 className="review-icon-heading"><ClipboardCheck size={20} aria-hidden="true" /> Definition of Done</h3>
+      <p>Set a measurable test, attach evidence, and record a pass or fail after review.</p>
+    </header>
     {loading && <Loading>Loading acceptance criteria…</Loading>}
     {error && <ErrorMessage message={error} retry={retry} />}
     {failure && <ErrorMessage message={failure.message} retry={failure.status === 409 ? retry : null} />}
@@ -179,17 +208,23 @@ export default function AcceptanceCriteria({ analysisId, tasks, scopeOpen, openS
       <button type="button" className="button secondary small" onClick={() => openScope()}>Open Scope Time Machine</button>
     </div>}
     {scope && <>
-      <div className="acceptance-fields">
+      <div className="acceptance-fields criterion-progress review-criterion-overview" aria-live="polite">
         <p><strong>{passed} of {current.length} current criteria passed</strong> · Scope version {scope.version}</p>
         <progress value={passed} max={Math.max(current.length, 1)} aria-label="Acceptance verification progress" />
+        <dl className="review-criterion-counts">
+          <div data-tone="positive"><dt>Passed</dt><dd>{passed}</dd></div>
+          <div data-tone="pending"><dt>Awaiting review</dt><dd>{inReview}</dd></div>
+          <div data-tone="active"><dt>Incomplete</dt><dd>{inProgress}</dd></div>
+          <div data-tone="negative"><dt>Failed</dt><dd>{failed}</dd></div>
+        </dl>
       </div>
-      {target && <form className="acceptance-fields" onSubmit={event => {
+      {target && <form className="acceptance-fields criterion-generator" onSubmit={event => {
         event.preventDefault()
         run(async () => {
           setClarification(null)
           const result = await generateAcceptanceCriteria(analysisId, target.id, scope.version)
           if (result.clarification_needed) setClarification({ version: scope.version, text: result.clarification_needed })
-        })
+        }, 'generate')
       }}>
         <label className="field"><span>Approved requirement</span>
           <select value={target.id} disabled={busy} onChange={event => { select(event.target.value); setClarification(null) }}>
@@ -197,7 +232,9 @@ export default function AcceptanceCriteria({ analysisId, tasks, scopeOpen, openS
           </select>
         </label>
         <div className="inline-actions">
-          <button type="submit" className="button secondary small" disabled={busy}>Generate acceptance criteria</button>
+          <button type="submit" className="button secondary small" disabled={busy} data-progress aria-busy={generating}>
+            {generating ? 'Generating acceptance criteria…' : 'Generate acceptance criteria'}
+          </button>
         </div>
       </form>}
       {clarification?.version === scope.version && <p role="status" className="small-text">Clarification needed · {clarification.text}</p>}
