@@ -306,7 +306,20 @@ def generate(session, analysis_id, question_id, settings, rate_limit):
     session.rollback()
     rate_limit()
     drafts = providers.generate_structured(payload, INSTRUCTION, InterpretationDrafts, settings)
-    interpretations = _interpretations(drafts, context, related, wording)
+    try:
+        interpretations = _interpretations(drafts, context, related, wording)
+    except providers.ExtractionError as exc:
+        if exc.status_code != 502:
+            raise
+        retry_instruction = (
+            INSTRUCTION
+            + "\nYour previous attempt was rejected because fewer than 2 interpretations passed grounding and "
+            "distinctness checks. Ensure all 3 interpretations use exact verbatim supporting_quote fragments "
+            "from the evidence, frame options as speculative hypotheses without claiming what the client wants, "
+            "avoid adding unmentioned features or numbers, and stay clearly distinct from each other."
+        )
+        drafts = providers.generate_structured(payload, retry_instruction, InterpretationDrafts, settings)
+        interpretations = _interpretations(drafts, context, related, wording)
     with session.begin():
         scope_history.project_write_lock(session, analysis_id)
         analysis = _analysis(session, analysis_id)

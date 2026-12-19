@@ -269,7 +269,19 @@ def generate(session, analysis_id, payload, settings, rate_limit):
     session.rollback()
     rate_limit()
     drafts = providers.generate_structured(provider_input, INSTRUCTION, CriterionDrafts, settings)
-    grounded = _ground(drafts, requirement, sources)
+    try:
+        grounded = _ground(drafts, requirement, sources)
+    except providers.ExtractionError as exc:
+        if exc.status_code != 502:
+            raise
+        retry_instruction = (
+            INSTRUCTION
+            + "\nYour previous attempt produced no verifiable acceptance checks. Either return concrete checks "
+            "whose supporting_quote is an exact verbatim fragment from source_quotes without unmentioned numbers "
+            "or features, or leave criteria empty and explain the missing detail in clarification_needed."
+        )
+        drafts = providers.generate_structured(provider_input, retry_instruction, CriterionDrafts, settings)
+        grounded = _ground(drafts, requirement, sources)
     with session.begin():
         scope_history.project_write_lock(session, analysis_id)
         scope, _ = _current_target(session, analysis_id, payload)
