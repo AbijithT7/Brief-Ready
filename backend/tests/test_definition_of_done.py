@@ -323,3 +323,67 @@ def test_legacy_criterion_without_supporting_quote_survives_scope_approval(clien
     assert historical["history"][:-1] == row["history"]
     assert historical["scope_impact"]["scope_version"] == 2
     assert client.get(scope + "/versions/1").json() == snapshot
+
+
+def test_scope_impact_flags_overlapping_sibling_requirement_without_flagging_unrelated(client, gemini_http, app):
+    from uuid import UUID, uuid4
+    from sqlalchemy.orm import Session
+    from app.models import ScopeVersion
+
+    shared_quote = "Display 6 featured cakes on the homepage gallery."
+    unrelated_quote = "Provide a contact form."
+    scope, url, snapshot = publish(
+        client, gemini_http,
+        (shared_quote, "feature"),
+        (unrelated_quote, "feature"),
+    )
+    reqs = snapshot["requirements"]
+    req_a = next(row for row in reqs if row["evidence_quote"] == shared_quote)
+    req_unrelated = next(row for row in reqs if row["evidence_quote"] == unrelated_quote)
+    # Add a sibling requirement in Scope v1 sharing the same verified source quote (different ID),
+    # matching the real-world case where live AI extracts overlapping sibling requirements.
+    req_b = {**req_a, "id": str(uuid4()), "description": "Feature bakery cakes on the homepage."}
+    with Session(app.state.engine) as session:
+        version_row = session.get(ScopeVersion, (UUID(snapshot["analysis_id"]), 1))
+        version_row.requirements = [*version_row.requirements, req_b]
+        session.commit()
+
+    crit_a = generate(client, gemini_http, url, req_a, criteria=[{
+        "title": "Featured cake count", "verification_steps": "Open the homepage gallery.",
+        "expected_result": "Exactly 6 featured cakes appear.", "supporting_quote": shared_quote,
+    }]).json()["criteria"][0]
+    crit_a = transition(client, url, crit_a, "approve_definition").json()
+    crit_a = transition(client, url, crit_a, "start").json()
+    crit_a = attach(client, url, crit_a, notes="6 featured cakes verified.").json()
+    crit_a = transition(client, url, crit_a, "submit").json()
+    crit_a = transition(client, url, crit_a, "approve").json()
+
+    crit_unrelated = generate(client, gemini_http, url, req_unrelated, criteria=[{
+        "title": "Contact form visible", "verification_steps": "Open the contact page.",
+        "expected_result": "The contact form is visible.", "supporting_quote": unrelated_quote,
+    }]).json()["criteria"][0]
+
+    replacement = "Replace bakery cakes on the homepage with 8 featured cakes."
+    reply_with(gemini_http, gemini_response({
+        "items": [{"category": "feature", "status": "confirmed", "evidence_quote": replacement, "questions": []}],
+        "suggestions": [], "vague_terms": [], "questions": [],
+        "scope_comparisons": [{
+            "quote": replacement, "previous_id": req_b["id"], "classification": "replaced",
+            "proposed_description": "Display 8 featured cakes on the homepage gallery.", "affected_ids": [],
+        }],
+    }))
+    submission = client.post(scope + "/submissions", json={"source_text": replacement}).json()
+    change = find(submission, "replaced")
+    assert change["previous_requirement"]["id"] == req_b["id"]
+
+    approval = review(client, scope, submission, change, 1)
+    assert approval.status_code == 200, approval.text
+    impacts = find(approval.json(), "replaced")["impacts"]
+    assert any(impact["id"] == f"criterion:{crit_a['id']}" and impact["requirement_ids"] == [req_a["id"]]
+               for impact in impacts)
+    flagged = client.get(f"{url}/{crit_a['id']}").json()
+    assert flagged["status"] == "passed"
+    assert flagged["scope_impact"]["scope_version"] == 2
+    assert flagged["evidence"] == crit_a["evidence"]
+    assert flagged["history"][:-1] == crit_a["history"]
+    assert client.get(f"{url}/{crit_unrelated['id']}").json()["scope_impact"] is None

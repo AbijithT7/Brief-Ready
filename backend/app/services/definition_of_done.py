@@ -393,18 +393,61 @@ def _transition(row, action, actor, at, note):
     _event(row, action, actor, at, evidence_ids=evidence_ids, note=note)
 
 
+def _quotes_overlap(first: str, second: str) -> bool:
+    if len(first) < 12 or len(second) < 12:
+        return False
+    return first == second or first in second or second in first
+
+
 def flag_scope_impact(session, analysis_id, requirement_id, version, submission_id, change):
     impact = {
         "scope_version": version, "submission_id": str(submission_id), "change_id": change["id"],
         "classification": change["classification"], "approved_by": change["reviewed_by"],
         "approved_at": change["reviewed_at"],
     }
-    affected = _active_rows(session, analysis_id, requirement_id)
+    direct = _active_rows(session, analysis_id, requirement_id)
+    direct_ids = {row.id for row in direct}
+
+    # Also match active criteria sharing verified source evidence or a confirmed impacted
+    # deliverable with the changed requirement, in case duplicate/overlapping requirements
+    # caused the AI to match a sibling requirement ID.
+    active_all = session.scalars(_query(analysis_id).where(
+        VerificationCriterion.affected_in_version.is_(None),
+    ).order_by(VerificationCriterion.created_at, VerificationCriterion.id)).all()
+
+    previous = change.get("previous_requirement") or {}
+    target_quotes = {
+        normalized for raw in (change.get("original_source_quote"), previous.get("evidence_quote"))
+        if len(normalized := _text_key(raw or "")) >= 12
+    }
+    impacted_deliverables = {
+        str(entry["id"]).removeprefix("deliverable:")
+        for entry in (change.get("impacts") or [])
+        if entry.get("status") == "confirmed" and str(entry.get("id", "")).startswith("deliverable:")
+    }
+    base_scope = session.get(ScopeVersion, (analysis_id, version - 1)) if version > 1 else None
+    base_by_id = {req["id"]: req for req in (base_scope.requirements if base_scope else ())}
+
+    affected = list(direct)
+    for row in active_all:
+        if row.id in direct_ids:
+            continue
+        row_deliverables = {str(deliverable_id) for deliverable_id in (row.deliverable_ids or ())}
+        deliverable_match = bool(impacted_deliverables and row_deliverables & impacted_deliverables)
+        base_req = base_by_id.get(str(row.requirement_id)) or {}
+        row_quotes = {
+            normalized for raw in ((row.supporting_evidence or {}).get("quote"), base_req.get("evidence_quote"))
+            if len(normalized := _text_key(raw or "")) >= 12
+        }
+        quote_match = any(_quotes_overlap(rq, tq) for rq in row_quotes for tq in target_quotes)
+        if deliverable_match or quote_match:
+            affected.append(row)
+
     for row in affected:
         row.scope_impact = impact
         row.affected_in_version = version
         _event(row, "scope_changed", impact["approved_by"], impact["approved_at"], scope_impact=impact)
     return [{
         "id": f"criterion:{row.id}", "kind": "acceptance_criterion", "description": row.title,
-        "requirement_ids": [str(requirement_id)], "status": "confirmed",
+        "requirement_ids": [str(row.requirement_id)], "status": "confirmed",
     } for row in affected]
