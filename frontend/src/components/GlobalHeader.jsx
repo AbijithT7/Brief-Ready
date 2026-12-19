@@ -15,6 +15,7 @@ export default function GlobalHeader() {
   const navRef = useRef(null)
   const toggleRef = useRef(null)
   const menuOpen = menu.key === key && menu.open
+  const isLanding = pathname === '/'
   const isExamplePath = pathname === `/analyses/${EXAMPLE_ID}` || pathname === '/example'
   const isWorkspacePath = pathname === '/workspace'
     || (pathname.startsWith('/analyses/') && !isExamplePath)
@@ -55,7 +56,7 @@ export default function GlobalHeader() {
   return (
     <>
       <a className="skip-link" href="#main-content">Skip to content</a>
-      <header className={`global-header${scrolled ? ' is-scrolled' : ''}`}>
+      <header className={`global-header${isLanding ? ' is-overlay' : ''}${scrolled ? ' is-scrolled' : ''}`}>
         <div className="global-header-inner">
           <Link to="/" className="global-header-brand" aria-label="BriefReady home">
             <BrandLogo />

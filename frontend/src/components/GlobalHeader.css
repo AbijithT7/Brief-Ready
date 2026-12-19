@@ -8,6 +8,12 @@
   transition: background-color 180ms ease, border-color 180ms ease, backdrop-filter 180ms ease;
 }
 
+.global-header.is-overlay {
+  position: fixed;
+  inset-inline: 0;
+  top: 0;
+}
+
 .global-header.is-scrolled {
   background: rgba(16, 17, 19, .94);
   backdrop-filter: blur(10px);

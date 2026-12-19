@@ -1385,7 +1385,7 @@ const MPT_CSS = `
 .mpt-end-brand .mpt-end-logo{width:min(84vw,720px)}
 .mpt-end-logo .brand-logo-image{width:100%;height:auto}
 
-.mpt-hero{position:relative;z-index:1;container-type:inline-size;min-height:max(var(--mpt-h),640px);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:clamp(20px,3.6svh,34px);padding:60px clamp(16px,4vw,40px) 48px}
+.mpt-hero{position:relative;z-index:1;container-type:inline-size;min-height:max(var(--mpt-h),640px);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:clamp(20px,3.6svh,34px);padding:calc(var(--global-header-height) + 36px) clamp(16px,4vw,40px) 48px}
 .mpt-h1{display:flex;flex-direction:column;align-items:center;gap:calc(var(--mpt-pxs) * 2);color:#fff;filter:drop-shadow(0 4px 22px rgba(0,0,0,.55));cursor:default}
 .mpt-ptext{height:auto;overflow:visible;fill:currentColor}
 .mpt-h1 .mpt-ptext{width:min(calc(var(--mpt-pxs) * var(--w)),calc(min(100cqi - 32px,1060px) * var(--w) / var(--wmax)))}
