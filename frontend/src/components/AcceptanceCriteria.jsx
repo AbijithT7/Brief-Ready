@@ -59,9 +59,9 @@ function Criterion({ criterion, busy, change, attach, openScope, actorLabel, tas
       <button type="button" className="text-button" onClick={() => openScope(impact.submission_id)}>View approved scope change</button>
     </div>}
     {editing ? (
-      <form className="acceptance-fields" onSubmit={event => {
+      <form className="acceptance-fields" onSubmit={async event => {
         event.preventDefault()
-        change(criterion, 'edit_definition', { definition: editing })
+        if (await change(criterion, 'edit_definition', { definition: editing })) setEditing(null)
       }}>
         {[['title', 'Criterion title', 160], ['verification_steps', 'Verification steps', 2000], ['expected_result', 'Expected result', 2000]].map(([field, name, maxLength]) => (
           <label className="field" key={field}><span>{name}</span>
@@ -113,9 +113,13 @@ function Criterion({ criterion, busy, change, attach, openScope, actorLabel, tas
       </div>
     </div>}
     {!impact && status === 'in_progress' && <>
-      <form className="acceptance-fields" onSubmit={event => {
+      <form className="acceptance-fields" onSubmit={async event => {
         event.preventDefault()
-        attach(criterion, { label: label.trim(), notes: notes.trim() || null, url: url.trim() || null })
+        if (await attach(criterion, { label: label.trim(), notes: notes.trim() || null, url: url.trim() || null })) {
+          setLabel('')
+          setNotes('')
+          setUrl('')
+        }
       }}>
         <label className="field"><span>Evidence label</span><input required value={label} maxLength={160} onChange={event => setLabel(event.target.value)} /></label>
         <label className="field"><span>Verification notes</span><textarea value={notes} rows={2} maxLength={10000} onChange={event => setNotes(event.target.value)} /></label>
@@ -132,8 +136,12 @@ function Criterion({ criterion, busy, change, attach, openScope, actorLabel, tas
         <textarea value={reviewNote} onChange={event => setReviewNote(event.target.value)} rows={2} maxLength={2000} />
       </label>
       <div className="inline-actions">
-        <button type="button" className="button primary small" disabled={busy} onClick={() => change(criterion, 'approve', { note: reviewNote.trim() || null })}>Mark passed</button>
-        <button type="button" className="button destructive small" disabled={busy || !reviewNote.trim()} onClick={() => change(criterion, 'reject', { note: reviewNote.trim() })}>Mark failed</button>
+        <button type="button" className="button primary small" disabled={busy} onClick={async () => {
+          if (await change(criterion, 'approve', { note: reviewNote.trim() || null })) setReviewNote('')
+        }}>Mark passed</button>
+        <button type="button" className="button destructive small" disabled={busy || !reviewNote.trim()} onClick={async () => {
+          if (await change(criterion, 'reject', { note: reviewNote.trim() })) setReviewNote('')
+        }}>Mark failed</button>
         <button type="button" className="button secondary small" disabled={busy} onClick={() => change(criterion, 'start')}>Return to verification</button>
       </div>
     </div>}
@@ -193,8 +201,10 @@ export default function AcceptanceCriteria({ analysisId, tasks, scopeOpen, openS
     try {
       await work()
       retry()
+      return true
     } catch (err) {
       setFailure(err)
+      return false
     } finally {
       setOperation(null)
     }
