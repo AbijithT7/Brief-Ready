@@ -4,7 +4,14 @@
   z-index: 40;
   height: var(--global-header-height);
   background: transparent;
-  border-block-end: 0;
+  border-block-end: 1px solid transparent;
+  transition: background-color 180ms ease, border-color 180ms ease, backdrop-filter 180ms ease;
+}
+
+.global-header.is-scrolled {
+  background: rgba(16, 17, 19, .94);
+  backdrop-filter: blur(10px);
+  border-block-end-color: var(--line);
 }
 
 .global-header-inner {
@@ -171,5 +178,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .global-header { transition: none; }
   .global-header-panel { animation: none; }
 }

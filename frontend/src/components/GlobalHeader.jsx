@@ -11,6 +11,7 @@ export default function GlobalHeader() {
   const { pathname, hash, key } = useLocation()
   const { isAuthenticated, isDemo, isLoading } = useAuth()
   const [menu, setMenu] = useState({ key, open: false })
+  const [scrolled, setScrolled] = useState(false)
   const navRef = useRef(null)
   const toggleRef = useRef(null)
   const menuOpen = menu.key === key && menu.open
@@ -23,6 +24,13 @@ export default function GlobalHeader() {
   function setOpen(open) {
     setMenu({ key, open })
   }
+
+  useEffect(() => {
+    const update = () => setScrolled(window.scrollY > 12)
+    update()
+    window.addEventListener('scroll', update, { passive: true })
+    return () => window.removeEventListener('scroll', update)
+  }, [pathname])
 
   useEffect(() => {
     if (!menuOpen) return
@@ -47,7 +55,7 @@ export default function GlobalHeader() {
   return (
     <>
       <a className="skip-link" href="#main-content">Skip to content</a>
-      <header className="global-header">
+      <header className={`global-header${scrolled ? ' is-scrolled' : ''}`}>
         <div className="global-header-inner">
           <Link to="/" className="global-header-brand" aria-label="BriefReady home">
             <BrandLogo />
