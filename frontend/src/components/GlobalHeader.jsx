@@ -89,13 +89,17 @@ export default function GlobalHeader() {
                     <PenLine size={15} aria-hidden="true" />Start a Brief
                   </NavLink>
                 ) : <>
-                  <Link to="/login" className="button global-header-sign-in">Sign in</Link>
+                  <Link to="/login" className="button global-header-sign-in desktop-sign-in">Sign in</Link>
                   <Link to="/register" className="button secondary">Sign up</Link>
                 </>}
               </div>
             )}
           </div>
+          {!isAuthenticated && !isLoading && (
+            <Link to="/login" className="button global-header-sign-in mobile-sign-in">Sign in</Link>
+          )}
           {isAuthenticated && <AccountMenu className="global-header-account" />}
+          <div id="mobile-assistant-slot" />
           <button
             ref={toggleRef}
             type="button"

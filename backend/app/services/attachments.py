@@ -27,9 +27,14 @@ def _pdf_text(raw: bytes, max_text: int) -> str:
     pages = []
     total = 0
     for page in pdf.pages:
-        if content := page.get_contents():
-            if len(content.get_data()) > 2_000_000:
-                raise AttachmentError("A PDF page is too large to process.")
+        content = page.get_contents()
+        if content is None:
+            continue
+        data = content.get_data()
+        if len(data) > 2_000_000:
+            raise AttachmentError("A PDF page is too large to process.")
+        if not data.strip():
+            continue
         text = page.extract_text()
         if not text.strip():
             raise AttachmentError("A PDF page has no selectable text. Use a text PDF or paste its text. OCR is unavailable.")
@@ -37,6 +42,8 @@ def _pdf_text(raw: bytes, max_text: int) -> str:
         if total > max_text:
             raise AttachmentError("The extracted text exceeds the request length limit.")
         pages.append(text)
+    if not pages:
+        raise AttachmentError("No selectable text was found. Use a text PDF or paste its text. OCR is unavailable.")
     return "\n\n".join(pages)
 
 

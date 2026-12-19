@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Check,
   Compass,
@@ -63,7 +64,7 @@ const TOUR_STEPS = [
   },
 ]
 
-const MOBILE_CHAT = '(max-width: 760px), (pointer: coarse) and (max-height: 500px)'
+const MOBILE_CHAT = '(max-width: 900px), (pointer: coarse) and (max-height: 500px)'
 
 function tourLocation(step, analysisPath) {
   const view = TOUR_STEPS[step].view
@@ -177,6 +178,15 @@ export default function BrieflyChat({ variant = 'app' }) {
   const tourHeadingRef = useRef(null)
   const tourTargetRef = useRef(null)
   const launcherRef = useRef(null)
+  const [launcherHost, setLauncherHost] = useState(null)
+
+  useEffect(() => {
+    const compactHeader = window.matchMedia('(max-width: 900px)')
+    const update = () => setLauncherHost(compactHeader.matches ? document.getElementById('mobile-assistant-slot') : null)
+    update()
+    compactHeader.addEventListener('change', update)
+    return () => compactHeader.removeEventListener('change', update)
+  }, [])
   const openerRef = useRef(null)
   const shellRef = useRef(null)
 
@@ -388,7 +398,7 @@ export default function BrieflyChat({ variant = 'app' }) {
       closePanel()
     }
     const onOutside = event => {
-      if (mobile.matches && !tourActive && !shell.contains(event.target)) setOpen(false)
+      if (mobile.matches && !tourActive && !shell.contains(event.target) && !launcherRef.current?.contains(event.target)) setOpen(false)
     }
     const onPageScroll = () => {
       if (mobile.matches && !tourActive && document.activeElement !== inputRef.current) setOpen(false)
@@ -477,6 +487,24 @@ export default function BrieflyChat({ variant = 'app' }) {
   }, [analysis, isDemo, pathname, savedProjectId])
 
   const showPeek = !open && !dismissedPeek && variant !== 'landing'
+
+  const launcher = (
+    <button
+      ref={launcherRef}
+      type="button"
+      className={`briefly-launcher${open ? ' is-open' : ''}${pending ? ' is-busy' : ''}${!open && !pending && (mood === 'welcome' || mood === 'idle') ? ' is-idling' : ''}`}
+      aria-expanded={open}
+      aria-controls={drawerId}
+      aria-label={open ? 'Close Abira AI assistant' : 'Open Abira AI assistant'}
+      onClick={() => {
+        if (!dismissedPeek) dismissPeek()
+        toggleOpen()
+      }}
+    >
+      <BrieflyAvatar mood={mood} size={48} glow={pending || !open} decorative />
+      <span className={`briefly-launcher-dot tone-${statusTone}`} aria-hidden="true" />
+    </button>
+  )
 
   return (
     <div
@@ -879,21 +907,7 @@ export default function BrieflyChat({ variant = 'app' }) {
         </div>
       )}
 
-      <button
-        ref={launcherRef}
-        type="button"
-        className={`briefly-launcher${open ? ' is-open' : ''}${pending ? ' is-busy' : ''}${!open && !pending && (mood === 'welcome' || mood === 'idle') ? ' is-idling' : ''}`}
-        aria-expanded={open}
-        aria-controls={drawerId}
-        aria-label={open ? 'Close Abira AI assistant' : 'Open Abira AI assistant'}
-        onClick={() => {
-          if (!dismissedPeek) dismissPeek()
-          toggleOpen()
-        }}
-      >
-        <BrieflyAvatar mood={mood} size={48} glow={pending || !open} decorative />
-        <span className={`briefly-launcher-dot tone-${statusTone}`} aria-hidden="true" />
-      </button>
+      {launcherHost ? createPortal(launcher, launcherHost) : launcher}
     </div>
   )
 }

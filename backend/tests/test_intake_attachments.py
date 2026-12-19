@@ -2,7 +2,7 @@ from io import BytesIO
 from zipfile import ZipFile
 
 import pytest
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 
 from app.models import Analysis
 from app.services.pdf import render_pdf
@@ -56,6 +56,19 @@ def test_pdf_without_a_text_layer_reports_ocr_is_unavailable(client):
     response = upload(client, "scan.pdf", output.getvalue())
     assert response.status_code == 422
     assert "OCR is unavailable" in response.json()["detail"]
+
+
+def test_text_pdf_can_include_a_blank_page(client):
+    text_pdf = render_pdf(Analysis(project_name="Evidence after a blank page", items=[], questions=[],
+                                   vague_terms=[], checklist=[]))
+    pdf = PdfWriter()
+    pdf.add_blank_page(width=100, height=100)
+    pdf.append(PdfReader(BytesIO(text_pdf)))
+    output = BytesIO()
+    pdf.write(output)
+    response = upload(client, "notes.pdf", output.getvalue())
+    assert response.status_code == 200, response.text
+    assert "Evidence after a blank page" in response.json()["text"]
 
 
 def test_attachment_and_saved_source_are_owner_scoped(client):

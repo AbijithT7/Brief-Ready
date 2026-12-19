@@ -205,23 +205,73 @@
 }
 .intake-attachment-list button:hover { color: var(--ink); background: var(--surface-3); }
 
-@media (max-width: 620px) {
-  .mpt-root .phase-three-composer .mpt-chips,
-  .composer-panel .type-picker { --segments: 2; }
-  .mpt-root .phase-three-composer .mpt-right,
-  .composer-panel .form-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .mpt-root .phase-three-composer .mpt-toolbar-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 900px) {
+  .mpt-root .phase-three-composer { padding: clamp(14px, 3vw, 22px); }
+  .mpt-root .phase-three-composer .mpt-project {
+    gap: 6px;
+    margin-bottom: 16px;
+    padding: 0;
+    border: 0;
+  }
+  .mpt-root .phase-three-composer .mpt-project-input {
+    min-height: 48px;
+    padding-inline: 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-input);
+    background: #12151a;
+    font-weight: 400;
+  }
+  .mpt-root .phase-three-composer .mpt-project-input:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .mpt-root .phase-three-composer .mpt-project-label {
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  .mpt-root .phase-three-composer .mpt-input { min-height: 116px; }
+  .mpt-root .phase-three-composer .intake-attachment-limits { text-align: left; }
+  .mpt-root .phase-three-composer .mpt-tools { gap: 14px; }
+  .mpt-root .phase-three-composer .mpt-chips { --segments: 2; gap: 6px; }
+  .mpt-root .phase-three-composer .mpt-chip { min-height: 48px; padding: 8px 6px; }
+  .mpt-root .phase-three-composer .mpt-right { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .mpt-root .phase-three-composer .mpt-toolbar-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .mpt-root .phase-three-composer .mpt-toolbar-options :is(.mpt-load, .mpt-model) { width: 100%; }
-  .phase-three-composer .mpt-toolbar-submit,
+  .mpt-root .phase-three-composer .mpt-toolbar-submit {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .mpt-root .phase-three-composer .mpt-toolbar-submit :is(.mpt-attach, .mpt-send) {
+    width: 100%;
+    min-height: 48px;
+    justify-content: center;
+    padding-inline: 4px;
+  }
+  .mpt-root .phase-three-composer .intake-attachment-picker,
+  .mpt-root .phase-three-composer .mpt-model-wrap { min-width: 0; }
+  .intake-attachment-list button { min-width: 44px; min-height: 44px; }
+}
+
+@media (max-width: 620px) {
+  .composer-panel .type-picker { --segments: 2; }
+  .composer-panel .form-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
   .composer-panel .composer-cta-group { flex-wrap: wrap; width: 100%; margin-inline: 0; }
-  .mpt-root .phase-three-composer .mpt-toolbar-submit .mpt-send,
   .composer-panel .analyse-button { flex: 1 1 auto; min-width: 0; justify-content: center; }
 }
 
 @media (max-width: 380px) {
-  .mpt-root .phase-three-composer .mpt-attach,
+  .mpt-root .phase-three-composer .mpt-toolbar-options :is(.mpt-load, .mpt-model) { padding-inline: 4px; font-size: 13px; }
+  .mpt-root .phase-three-composer .mpt-toolbar-submit :is(.mpt-attach, .mpt-send) { font-size: 13px; }
+  .mpt-root .phase-three-composer .mpt-attach svg { width: 15px; height: 15px; }
   .composer-panel .intake-attachment-picker .button { padding-inline: 8px; font-size: 13px; }
-  .mpt-root .phase-three-composer .mpt-toolbar-submit .mpt-send,
   .composer-panel .analyse-button { padding-inline: 10px; font-size: 13px; }
 }
 

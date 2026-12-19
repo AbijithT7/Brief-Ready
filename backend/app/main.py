@@ -44,6 +44,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await errors.internal_error(request, exc)
         if request.headers.get("authorization") or request.url.path.startswith("/api/auth/"):
             response.headers["Cache-Control"] = "no-store"
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
         return response
 
     app.add_middleware(

@@ -42,6 +42,7 @@ class GenerateCriteria(BaseModel):
 
     requirement_id: UUID
     expected_scope_version: int = Field(ge=1, strict=True)
+    revise_previous: bool = False
 
 
 def _no_credentials(url: HttpUrl) -> HttpUrl:
@@ -101,7 +102,7 @@ class CriterionScopeImpact(BaseModel):
 
 
 class CriterionEvent(BaseModel):
-    action: Literal["generate", "attach_evidence", "scope_changed"] | CriterionAction
+    action: Literal["generate", "revise", "attach_evidence", "scope_changed"] | CriterionAction
     by: str
     at: str
     status: CriterionStatus
@@ -110,6 +111,7 @@ class CriterionEvent(BaseModel):
     scope_impact: CriterionScopeImpact | None = None
     previous_definition: CriterionDefinition | None = Field(default=None, exclude_if=lambda value: value is None)
     definition: CriterionDefinition | None = Field(default=None, exclude_if=lambda value: value is None)
+    previous_criterion_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CriterionDefinitionApproval(BaseModel):
@@ -137,7 +139,7 @@ class CriterionResponse(ORMResponse):
     verification_steps: str
     expected_result: str
     supporting_evidence: CriterionSource | None
-    origin: Literal["ai_suggested"] = "ai_suggested"
+    origin: Literal["ai_suggested", "revision"] = "ai_suggested"
     status: CriterionStatus
     revision: int
     created_at: str

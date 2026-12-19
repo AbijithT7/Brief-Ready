@@ -6,7 +6,7 @@ const MAX_FILES = 4
 const MAX_BYTES = 1_000_000
 
 export function AttachmentLimits() {
-  return <p className="intake-attachment-limits">Text PDFs, DOCX and TXT files are supported up to 1 MB each. Add up to four files.</p>
+  return <p className="intake-attachment-limits">Text PDFs, DOCX and TXT files are supported up to 1 MB each. Add up to four files. PDFs can have up to 50 pages, and TXT files must use UTF-8.</p>
 }
 
 export function AttachmentPicker({ files, onChange, onError, disabled, className = '' }) {
@@ -18,7 +18,7 @@ export function AttachmentPicker({ files, onChange, onError, disabled, className
         onClick={() => mockMode ? onError('Attachment extraction requires a connected workspace.') : input.current?.click()}>
         <Paperclip size={17} aria-hidden="true" /> Attach files
       </button>
-      <span className="sr-only" id={helpId}>Up to four text PDFs, DOCX or UTF-8 TXT files, 1 MB each. Images and OCR are unavailable.</span>
+      <span className="sr-only" id={helpId}>Up to four text PDFs, DOCX or UTF-8 TXT files, 1 MB each. PDFs can have up to 50 pages. Images and OCR are unavailable.</span>
       <input ref={input} type="file" multiple accept=".pdf,.docx,.txt" hidden aria-label="Choose reference files"
         onChange={event => {
           const next = [...files]

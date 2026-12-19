@@ -644,6 +644,8 @@ test('account redesign keeps profile and dropdown usable at desktop, tablet and 
   await page.keyboard.press('Tab')
   await expect(dropdown).toBeHidden()
   const navigation = page.getByRole('button', { name: 'Open navigation' })
+  await expect(page.getByRole('banner').getByRole('button', { name: 'Open Abira AI assistant' })).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(navigation).toBeFocused()
   await account.click()
   await navigation.click()
@@ -870,6 +872,13 @@ test('TEST D: unauthenticated visitor browses public sections and returns to int
 })
 
 test('TEST E: responsive navigation, login, homepage and workspace work on desktop, tablet and mobile', async ({ page, request }, info) => {
+  test.setTimeout(240000)
+  const widths = [1440, 768, 430, 390, 375, 360, 320]
+  const sectionNames = ['Requirements', 'Vague terms', 'Questions', 'Deliverables']
+  const capture = async (screen, width) => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath(`${screen}-${width}.png`) })
+  }
   const auth = await registerApi(request)
   const created = await request.post('http://127.0.0.1:8018/api/analyse', {
     headers: { Authorization: 'Bearer ' + auth.token },
@@ -880,19 +889,29 @@ test('TEST E: responsive navigation, login, homepage and workspace work on deskt
   await proxyBackend(page)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.addInitScript(() => localStorage.setItem('briefready-guide-dismissed', '1'))
-  for (const width of [1440, 820, 390, 320]) {
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 844 })
-    await page.goto('/')
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await expect(page.getByRole('heading', { name: 'New analysis' })).toBeVisible()
+    const banner = page.getByRole('banner')
+    const signInLink = banner.getByRole('link', { name: 'Sign in', exact: true })
+    await expect(signInLink).toBeVisible()
     if (width <= 900) {
+      expect(await signInLink.evaluate(link => !link.closest('#primary-nav'))).toBe(true)
       const toggle = page.getByRole('button', { name: 'Open navigation' })
       await toggle.click()
       await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Brief Library', exact: true })).toBeVisible()
       await expect(page.getByRole('banner').getByRole('link', { name: 'Sign up', exact: true })).toBeVisible()
-      if (width === 390) await page.screenshot({ path: info.outputPath('home-menu-390.png') })
+      await capture('home-menu', width)
       await page.keyboard.press('Escape')
       await expect(toggle).toBeFocused()
+      const launcher = banner.getByRole('button', { name: 'Open Abira AI assistant' })
+      await launcher.click()
+      await expect(page.getByRole('dialog', { name: 'Abira AI assistant' })).toBeVisible()
+      await capture('abira', width)
+      await page.keyboard.press('Escape')
+      await expect(launcher).toBeFocused()
     }
     if (width > 900) await expect(page.getByRole('banner').getByRole('link', { name: 'Sign up', exact: true })).toBeVisible()
     const controls = await page.locator('.mpt-tools button, .mpt-hint').evaluateAll(elements =>
@@ -910,19 +929,38 @@ test('TEST E: responsive navigation, login, homepage and workspace work on deskt
       }
     }
     await page.screenshot({ path: info.outputPath(`home-${width}.png`) })
-    await page.goto('/login')
+    await page.getByRole('button', { name: 'Load example', exact: true }).click()
+    await expect(page.getByRole('textbox', { name: 'Client request' })).not.toBeEmpty()
+    await page.getByRole('radio', { name: 'Dashboard' }).click()
+    await expect(page.getByRole('radio', { name: 'Dashboard' })).toHaveAttribute('aria-checked', 'true')
+    await page.getByRole('button', { name: 'Quick scan' }).click()
+    await page.getByRole('menuitemradio', { name: /Standard/ }).click()
+    await expect(page.getByRole('button', { name: 'Standard' })).toBeVisible()
+    await signInLink.click()
+    await expect(page).toHaveURL(/\/login$/)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await expect(page.getByLabel('Email', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Fill Demo Credentials' })).toBeEnabled()
     await page.screenshot({ path: info.outputPath(`login-${width}.png`), mask: [page.locator('.account-demo dd')] })
+    for (const [screen, path] of [
+      ['register', '/register'],
+      ['recovery', '/forgot-password'],
+      ['reset', '/reset-password'],
+      ['example', '/example'],
+    ]) {
+      await page.goto(path, { waitUntil: 'domcontentloaded' })
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      await capture(screen, width)
+    }
   }
   await page.goto('/login')
   await loginWithForm(page, auth)
   await expect(page).toHaveURL(/\/workspace$/)
-  for (const width of [1440, 820, 390, 320]) {
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 844 })
-    await page.goto('/workspace')
+    await page.goto('/workspace', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible()
+    await capture('workspace-hub', width)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await expect(page.getByRole('button', { name: /Account menu/ })).toBeVisible()
     const mainNav = page.getByRole('navigation', { name: 'Main navigation' })
@@ -950,10 +988,29 @@ test('TEST E: responsive navigation, login, homepage and workspace work on deskt
     await page.getByRole('link', { name: 'Responsive workspace' }).click()
     await expect(page).toHaveURL(new RegExp(brief.analysis_id + '$'))
     await expect(page.getByRole('heading', { name: 'Responsive workspace' })).toBeVisible()
-    await page.screenshot({ path: info.outputPath(`requirements-${width}.png`) })
-    await page.getByRole('navigation', { name: 'Brief sections' }).getByRole('button', { name: /^Questions/ }).click()
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-    await page.screenshot({ path: info.outputPath(`workspace-${width}.png`) })
+    for (const name of sectionNames) {
+      const tab = page.getByRole('navigation', { name: 'Brief sections' }).getByRole('button', { name: new RegExp('^' + name) })
+      await tab.click()
+      await expect(tab).toHaveAttribute('aria-current', 'page')
+      await capture(name.toLowerCase().replace(' ', '-'), width)
+    }
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
+    const attachmentButton = page.getByRole('button', { name: 'Attach files' })
+    const chooser = page.waitForEvent('filechooser')
+    await attachmentButton.click()
+    await (await chooser).setFiles({ name: 'criteria.txt', mimeType: 'text/plain', buffer: Buffer.from('Export a CSV report.') })
+    const removeAttachment = page.getByRole('button', { name: 'Remove criteria.txt' })
+    await expect(removeAttachment).toBeVisible()
+    await removeAttachment.scrollIntoViewIfNeeded()
+    await capture('attachment', width)
+    await removeAttachment.click()
+    await expect(removeAttachment).toHaveCount(0)
+    if (width === 320) {
+      await page.getByRole('textbox', { name: 'Project name' }).fill('Mobile landing analysis')
+      await page.getByRole('textbox', { name: 'Client request' }).fill('Build a project gallery.')
+      await page.getByRole('button', { name: 'Analyse request' }).click()
+      await expect(page.getByRole('heading', { name: 'Mobile landing analysis' })).toBeVisible()
+    }
   }
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 })
@@ -1438,7 +1495,8 @@ test('intake reports failed attachments and persists combined source and project
     const input = chat.getByRole('textbox', { name: 'Ask Abira a question' })
     await input.fill('Explain my requirements')
     await input.press('Enter')
-    await expect(chat.getByText(/Here is what Depot dispatch analytics records/)).toBeVisible()
+    await expect(chat.getByText(/Here is what Depot dispatch analytics records/)).toHaveCount(width === 390 ? 1 : 2)
+    await expect(chat.getByText(/Here is what Depot dispatch analytics records/).last()).toBeVisible()
     await expect(chat.getByText(/Export late shipments to CSV/).first()).toBeVisible()
     await page.screenshot({ path: info.outputPath(`abira-project-${width}.png`) })
     await page.keyboard.press('Escape')

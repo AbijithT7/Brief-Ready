@@ -1,8 +1,10 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from threading import Barrier
 
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 from sqlalchemy import inspect
 
 from app.migrations import migrate
@@ -171,6 +173,70 @@ def test_approved_scope_changes_flag_only_the_linked_criterion_and_keep_history(
     new = response.json()["criteria"][0]
     assert new["scope_version"] == 2 and new["status"] == "not_started"
     assert new["id"] != row["id"] and new["requirement_id"] == row["requirement_id"]
+
+
+def test_reverification_preserves_prior_scope_evidence_and_carries_unaffected_checks(client, gemini_http):
+    contact = "Provide a contact form."
+    scope, url, v1 = publish(client, gemini_http, (QUOTE, "feature"), (contact, "feature"))
+    path = scope.removesuffix("/scope")
+    accepted = {row["evidence_quote"]: row for row in v1["requirements"]}
+    old = generate(client, gemini_http, url, accepted[QUOTE]).json()["criteria"][0]
+    unaffected = generate(client, gemini_http, url, accepted[contact], criteria=[{
+        "title": "Contact form check", "verification_steps": "Open the contact page.",
+        "expected_result": "The contact form is visible.", "supporting_quote": contact,
+    }]).json()["criteria"][0]
+
+    def pass_with_evidence(row, notes):
+        row = transition(client, url, row, "approve_definition").json()
+        row = transition(client, url, row, "start").json()
+        assert transition(client, url, row, "submit").status_code == 409
+        row = attach(client, url, row, notes=notes).json()
+        row = transition(client, url, row, "submit").json()
+        response = transition(client, url, row, "approve")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    old = pass_with_evidence(old, "Six visible in the original run.")
+    unaffected = pass_with_evidence(unaffected, "Contact form displayed.")
+    follow_up = "Actually, display 8 projects on the homepage."
+    proposed = message(client, gemini_http, scope, follow_up, [item(follow_up, follow_up, category="feature")])
+    modified = find(proposed, "modified")
+    approval = review(client, scope, proposed, modified, 1)
+    assert approval.status_code == 200, approval.text
+    calls = gemini_http.call_count
+
+    def pdf(version):
+        response = client.get(path + "/export.pdf", params={"scope_version": version})
+        assert response.status_code == 200, response.text
+        return " ".join(" ".join(page.extract_text().split()) for page in PdfReader(BytesIO(response.content)).pages)
+
+    assert "Re-verification needed" in pdf(2)
+    guide = client.post(path + "/assistant", json={"question": "What is the Definition of Done?"}).json()["answer"]
+    assert "Re-verification needed" in guide and "Contact form check (passed)" in guide
+    body = {"requirement_id": old["requirement_id"], "expected_scope_version": 2, "revise_previous": True}
+    response = client.post(url + "/generate", json=body)
+    assert response.status_code == 200, response.text
+    new = response.json()["criteria"][0]
+    assert client.post(url + "/generate", json=body).json() == response.json()
+    assert new["history"][0]["previous_criterion_id"] == old["id"]
+    assert new["scope_version"] == 2 and new["evidence"] == [] and new["definition_approval"] is None
+    assert new["supporting_evidence"]["quote"] == follow_up
+    assert transition(client, url, new, "start").status_code == 409
+    new = transition(client, url, new, "edit_definition", definition={
+        **{field: new[field] for field in ("title", "verification_steps")},
+        "expected_result": "Exactly 8 project cards appear.",
+    }).json()
+    new = pass_with_evidence(new, "Eight visible in the revised run.")
+    assert new["status"] == "passed" and len(new["evidence"]) == 1
+    assert gemini_http.call_count == calls
+    assert client.get(f"{url}/{unaffected['id']}").json() == unaffected
+    historical = client.get(f"{url}/{old['id']}").json()
+    assert historical["history"][:-1] == old["history"] and historical["evidence"] == old["evidence"]
+    assert client.get(scope + "/versions/1").json() == v1
+    assert "Exactly 8 project cards appear." in pdf(2)
+    assert "Contact form displayed." in pdf(2)
+    assert "Six visible in the original run." in pdf(1)
+    assert "Eight visible in the revised run." not in pdf(1)
 
 
 def test_generation_uses_only_an_approved_simulator_decision(client, gemini_http, app):

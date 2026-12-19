@@ -82,6 +82,13 @@ All three core features share the same project record (`Analysis`), locking prim
 - **Visual System**: Dark theme with pixel-grid background, `@fontsource-variable/space-grotesk` + `@fontsource/instrument-serif` typography, global sticky header (`GlobalHeader.jsx`), original purple Abira mascot assets (`BrieflyAvatar.jsx`), and workspace review dashboards (`Workspace.jsx`, `MisunderstandingSimulator.jsx`, `ScopeTimeMachine.jsx`, `AcceptanceCriteria.jsx`).
 - **Build Output**: Static bundle in `frontend/dist/` served as an SPA (rewrites all routes to `/index.html`).
 
+## Current Deployed Production Architecture
+
+- **Frontend**: Vercel (`https://www.mybriefready.cv/`, edge `bom1`; apex `https://mybriefready.cv/` redirects `308` to `www`).
+- **Backend**: Vercel Python Serverless (`https://briefready-backend-two.vercel.app`, region `iad1`, `maxDuration: 60`).
+- **Database**: Neon Serverless PostgreSQL (`GET /api/ready` returns `200`; staging verified on PostgreSQL 18.7).
+- See [`docs/FINAL_PRODUCTION_VERIFICATION_REPORT.md`](FINAL_PRODUCTION_VERIFICATION_REPORT.md) for live audit findings (including the `CORS_ORIGINS` mismatch on `briefready-backend-two.vercel.app`).
+
 ## Known Architectural Constraints
 
 - **In-memory rate limiting**: `AnalysisRateLimiter` lives in process memory; quotas reset on restarts and are not shared across replicas or serverless instances.

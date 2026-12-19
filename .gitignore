@@ -10,6 +10,7 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.pytest-phase*/
 .venv/
 venv/
 *.db

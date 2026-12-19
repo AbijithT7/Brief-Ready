@@ -1,7 +1,7 @@
 # BriefReady Deployment Guide
 
 > [!IMPORTANT]
-> Do not deploy until environment variables, CORS origins, and database backups are configured and verified. This guide documents the recommended production architecture and exact build/start commands for the existing repository configs (`frontend/vercel.json`, `backend/vercel.json`, `backend/Procfile`).
+> BriefReady is **already deployed** on **Vercel** (frontend: `https://www.mybriefready.cv/`, backend: `https://briefready-backend-two.vercel.app`, region `iad1`) with **Neon PostgreSQL**. See [`docs/FINAL_PRODUCTION_VERIFICATION_REPORT.md`](FINAL_PRODUCTION_VERIFICATION_REPORT.md) for live audit status — notably, **`CORS_ORIGINS` must include `https://www.mybriefready.cv`**, and Vercel's `maxDuration: 60` should be matched by lowering `EXTRACTION_TOTAL_TIMEOUT_SECONDS <= 55` / `ADAPTION_TIMEOUT_SECONDS <= 40` (or moving the backend to Render Web Service).
 
 ## Recommended Hosting Architecture
 

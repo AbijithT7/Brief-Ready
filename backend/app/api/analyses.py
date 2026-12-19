@@ -206,7 +206,9 @@ def export_pdf(analysis_id: UUID, session: SessionDep, scope_version: Annotated[
     filename = _pdf_filename(analysis.project_name)
     if snapshot is not None:
         filename = filename.removesuffix(".pdf") + f"-scope-v{snapshot.version}.pdf"
-    return Response(render_pdf(analysis, snapshot=snapshot), media_type="application/pdf",
+    criteria, awaiting_revision = definition_of_done.verification_snapshot(session, snapshot) if snapshot else ([], [])
+    return Response(render_pdf(analysis, snapshot=snapshot, criteria=criteria, awaiting_revision=awaiting_revision),
+                    media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"',
                              "Access-Control-Expose-Headers": "Content-Disposition",
                              "Cache-Control": "no-store"})
@@ -230,10 +232,10 @@ def ask_assistant(analysis_id: UUID, payload: AssistantQuestion, request: Reques
         raise HTTPException(429, "Please wait before asking another question.", headers={"Retry-After": str(retry)})
     analysis = get_analysis(analysis_id, session)
     snapshot = scope_history.latest(session, analysis_id)
-    criteria = definition_of_done.list_criteria(session, analysis_id, snapshot.version, None, 20, 0) if snapshot else []
+    criteria, awaiting_revision = definition_of_done.verification_snapshot(session, snapshot) if snapshot else ([], [])
     proposals = session.scalars(scope_history.submissions(analysis_id)
                                 .order_by(scope_history.ScopeSubmission.submitted_at.desc()).limit(5)).all()
     return {"answer": answer(
         analysis, payload.question, request.app.state.settings,
-        snapshot=snapshot, criteria=criteria, proposals=proposals,
+        snapshot=snapshot, criteria=criteria, awaiting_revision=awaiting_revision, proposals=proposals,
     )}

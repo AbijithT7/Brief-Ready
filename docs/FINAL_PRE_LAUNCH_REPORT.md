@@ -1,8 +1,9 @@
 # BriefReady — Final Pre-Launch Audit & Production Readiness Report
 
 **Audit Date:** 2026-12-19  
-**Deployment Status:** Not deployed (stopped for approval per instructions).  
-**Final Verdict:** **`READY FOR STAGING`**
+**Deployment Status:** Already deployed at `https://www.mybriefready.cv/` (frontend on Vercel) and `https://briefready-backend-two.vercel.app` (backend on Vercel Python Serverless, `iad1`).
+
+**Follow-up:** [Production Verification Report](FINAL_PRODUCTION_VERIFICATION_REPORT.md).
 
 ---
 

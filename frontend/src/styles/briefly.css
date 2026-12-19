@@ -952,15 +952,7 @@
 }
 
 /* Reserve room to scroll page actions clear of the assistant on small screens. */
-@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
-  html:has(.briefly-shell) {
-    scroll-padding-block-end: calc(62px + env(safe-area-inset-bottom));
-  }
-
-  body:has(.briefly-shell) {
-    padding-block-end: calc(62px + env(safe-area-inset-bottom));
-  }
-
+@media (max-width: 900px), (pointer: coarse) and (max-height: 500px) {
   .briefly-shell.guide-widget {
     --briefly-launcher-size: 48px;
     right: max(10px, env(safe-area-inset-right));
@@ -987,6 +979,24 @@
   .briefly-peek {
     display: none;
   }
+}
+
+@media (max-width: 900px) {
+  #mobile-assistant-slot .briefly-launcher {
+    --briefly-launcher-size: 44px;
+    box-shadow: none;
+    flex: none;
+  }
+
+  #mobile-assistant-slot .briefly-avatar { width: 34px; height: 34px; }
+  .briefly-subtitle { flex-wrap: wrap; gap: 2px 5px; white-space: normal; overflow-wrap: anywhere; }
+  .briefly-subtitle :is(.briefly-live-label, .briefly-ctx-pill) { overflow: visible; }
+  .briefly-subtitle .briefly-sep { display: none; }
+}
+
+@media (min-width: 901px) and (pointer: coarse) and (max-height: 500px) {
+  html:has(.briefly-shell) { scroll-padding-block-end: 62px; }
+  body:has(.briefly-shell) { padding-block-end: 62px; }
 }
 
 @media (max-width: 575px) {

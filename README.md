@@ -96,6 +96,10 @@ docs/                Architecture, API, DB, env, deployment, security, testing, 
 - [User Guide](docs/USER_GUIDE.md)
 - [Final Pre-Launch Report](docs/FINAL_PRE_LAUNCH_REPORT.md)
 - [Intake & Abira UAT Report](docs/INTAKE_AND_ABIRA_UAT_REPORT.md)
+- [End-to-End UAT Brief](docs/uat/BriefReady_End_to_End_UAT_and_Workflow_Acceptance_Brief.md)
+- [Three-Feature Reliability UAT](docs/uat/BriefReady_Three_Feature_End_to_End_Reliability_UAT.md)
+- [Production Verification Report](docs/FINAL_PRODUCTION_VERIFICATION_REPORT.md)
+- [Round 3 Submission Guidelines](docs/ROUND_3_SUBMISSION_GUIDELINES.md)
 - [Extraction Providers](docs/providers.md) & [Stage 3 Evaluation](docs/stage3-evaluation.md)
 
 ## Key Environment Variables
@@ -123,7 +127,7 @@ npm run test:e2e
 
 - `backend/.env` defaults to SQLite for local development; production requires PostgreSQL/Neon (`DATABASE_URL`).
 - Rate limiting is in-memory per process (not shared across multiple workers or serverless replicas).
-- AI requests run synchronously inside HTTP calls (`backend/vercel.json` limits serverless duration to 60s; persistent hosting such as Render is recommended).
+- AI requests run synchronously inside HTTP calls (`backend/vercel.json` enables Fluid Compute with `maxDuration: 150` to cover the 120s processing budget; persistent hosting such as Render remains an alternative).
 - Intake attachments do not support images or OCR for scanned PDFs.
 - `GET /api/auth/demo` returns demo credentials when `DEMO_PASSWORD` is configured (intended for hackathon judge demos; leave unset to disable).
 - Additive startup migrations run automatically; destructive schema migrations and rollbacks require backups/Alembic.

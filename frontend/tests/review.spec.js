@@ -95,7 +95,8 @@ test('intake controls stay aligned, selectable, honest about limits and responsi
   await expect(page.getByRole('dialog', { name: 'Abira AI assistant' })).toBeHidden()
 })
 
-test('one sticky global header stays consistent across all routes and viewport classes', async ({ page }, info) => {
+test('one pinned global header stays consistent across all routes and viewport classes', async ({ page }, info) => {
+  test.setTimeout(150000)
   const widths = info.project.name === 'desktop' ? [1440, 1024, 768] : [390, 320]
   const routes = [
     '/',
@@ -116,20 +117,14 @@ test('one sticky global header stays consistent across all routes and viewport c
 
   for (const width of widths) {
     await page.setViewportSize({ width, height: 900 })
-    await page.goto('/login', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('.global-header')).toBeVisible()
     for (const route of routes) {
-      await page.evaluate(path => {
-        window.history.pushState({}, '', path)
-        window.dispatchEvent(new PopStateEvent('popstate'))
-      }, route)
+      await page.goto(route, { waitUntil: 'domcontentloaded' })
       const header = page.locator('.global-header')
       await expect(header).toBeVisible()
-      await expect(header).toHaveCSS('position', 'sticky')
+      await expect(header).toHaveCSS('position', route === '/' ? 'fixed' : 'sticky')
       await expect(header).toHaveCSS('height', '60px')
       await expect(header.getByRole('link', { name: 'BriefReady home' })).toBeVisible()
-      if (width > 900) await expect(header.getByRole('link', { name: 'Sign in' })).toBeVisible()
-      else await expect(header.locator('.global-header-sign-in')).toBeAttached()
+      await expect(header.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible()
       await expect(header.locator('.global-header-nav')).toBeAttached()
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
 
@@ -152,10 +147,7 @@ test('one sticky global header stays consistent across all routes and viewport c
     }
 
     if (width <= 900) {
-      await page.evaluate(() => {
-        window.history.pushState({}, '', '/')
-        window.dispatchEvent(new PopStateEvent('popstate'))
-      })
+      await page.goto('/', { waitUntil: 'domcontentloaded' })
       const header = page.locator('.global-header')
       const toggle = page.getByRole('button', { name: 'Open navigation' })
       await toggle.click()
@@ -168,19 +160,17 @@ test('one sticky global header stays consistent across all routes and viewport c
     }
   }
 
-  await page.evaluate(() => {
-    window.history.pushState({}, '', '/')
-    window.dispatchEvent(new PopStateEvent('popstate'))
-  })
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
   await page.evaluate(() => window.scrollTo(0, 500))
   await expect.poll(() => page.locator('.global-header').evaluate(element => element.getBoundingClientRect().top)).toBe(0)
 })
 
 test('Phase 3 composer and authentication fit supported widths', async ({ page }, info) => {
+  test.setTimeout(150000)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   for (const width of [320, 390, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 })
-    await page.goto('/')
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
     const composer = page.getByRole('form', { name: 'Analyse a client message' })
     const website = composer.getByRole('radio', { name: 'Website' })
     await website.focus()
@@ -199,7 +189,7 @@ test('Phase 3 composer and authentication fit supported widths', async ({ page }
       await composer.screenshot({ path: info.outputPath(`phase-3-composer-${width}.png`) })
     }
 
-    await page.goto('/login')
+    await page.goto('/login', { waitUntil: 'domcontentloaded' })
     const password = page.getByLabel('Password', { exact: true })
     await expect(password).toHaveAttribute('type', 'password')
     await page.getByRole('button', { name: 'Show password' }).press('Enter')
@@ -212,7 +202,7 @@ test('Phase 3 composer and authentication fit supported widths', async ({ page }
     await expect(page.getByText('Password reset is unavailable')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Forgot password?' })).toBeFocused()
     for (const route of ['/register', '/reset-password', '/workspace', '/library', `/analyses/${EXAMPLE_ID}`]) {
-      await page.goto(route)
+      await page.goto(route, { waitUntil: 'domcontentloaded' })
       await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth), route).toBeLessThanOrEqual(width)
     }
@@ -623,14 +613,19 @@ test('Abira uses the shared artwork and guides through all six tour steps', asyn
   await expect(page.locator('[data-tour="definition-of-done"]')).not.toHaveClass(/briefly-tour-focus/)
 })
 
-test('Abira chat sizes to its welcome content and replaces the launcher', async ({ page }, info) => {
+test('Abira chat sizes to its welcome content and updates its launcher', async ({ page }, info) => {
   await page.goto('/')
   const launcher = page.locator('.briefly-launcher')
   await launcher.click()
 
   const chat = page.getByRole('dialog', { name: 'Abira AI assistant' })
   await expect(chat).toBeVisible()
-  await expect(launcher).toHaveCSS('visibility', 'hidden')
+  if (info.project.name === 'mobile') {
+    await expect(launcher).toBeVisible()
+    await expect(launcher).toHaveAccessibleName('Close Abira AI assistant')
+  } else {
+    await expect(launcher).toHaveCSS('visibility', 'hidden')
+  }
   await expect(chat.locator('.briefly-header-avatar .briefly-avatar')).toBeVisible()
   await expect(chat.locator('.briefly-welcome-card .briefly-avatar, .briefly-tour-stage')).toHaveCount(0)
 

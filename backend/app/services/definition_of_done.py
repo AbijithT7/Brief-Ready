@@ -55,6 +55,7 @@ def _response(criterion, scope):
            if column.key != "affected_in_version"},
         requirement=_requirement(scope, criterion.requirement_id),
         definition_approval=_definition_approval(criterion),
+        origin="revision" if criterion.history and criterion.history[0]["action"] == "revise" else "ai_suggested",
     )
 
 
@@ -98,6 +99,42 @@ def list_criteria(session, analysis_id, scope_version, requirement_id, limit, of
         ))
     } if rows else {}
     return [_response(row, scopes[row.scope_version]) for row in rows]
+
+
+def verification_snapshot(session, scope):
+    """Return the checks that apply to a scope version and requirements awaiting new checks."""
+    next_scope = session.get(ScopeVersion, (scope.analysis_id, scope.version + 1))
+    cutoff = next_scope.approved_at if next_scope else None
+    rows = session.scalars(_query(scope.analysis_id).where(
+        VerificationCriterion.scope_version <= scope.version,
+    ).order_by(VerificationCriterion.created_at, VerificationCriterion.id)).all()
+    requirements = {row["id"]: row for row in scope.requirements}
+    current, affected = [], set()
+    for row in rows:
+        key = str(row.requirement_id)
+        if key not in requirements:
+            continue
+        if row.affected_in_version is not None and row.affected_in_version <= scope.version:
+            affected.add(key)
+            continue
+        check = _response(row, scope)
+        if cutoff:
+            if row.created_at >= cutoff:
+                continue
+            history = [event for event in check.history if event.at < cutoff]
+            definition = _definition(row)
+            for event in reversed(check.history):
+                if event.at >= cutoff and event.previous_definition is not None:
+                    definition = event.previous_definition.model_dump()
+            check = check.model_copy(update={
+                **definition, "history": history, "status": history[-1].status if history else "not_started",
+                "evidence": [evidence for evidence in check.evidence if evidence.attached_at < cutoff],
+                "scope_impact": None,
+            })
+        current.append(check)
+    active_requirements = {str(check.requirement_id) for check in current}
+    awaiting_revision = affected - active_requirements
+    return current, [row["description"] for key, row in requirements.items() if key in awaiting_revision]
 
 
 def _sources(requirement):
@@ -179,7 +216,43 @@ def _existing_response(session, rows):
     return {"criteria": [_response(row, scope) for row in rows]}
 
 
+def _revise_previous(session, analysis_id, payload):
+    with session.begin():
+        scope_history.project_write_lock(session, analysis_id)
+        scope, requirement = _current_target(session, analysis_id, payload)
+        existing = _active_rows(session, analysis_id, payload.requirement_id)
+        if existing:
+            return _existing_response(session, existing)
+        previous = _affected_rows(session, analysis_id, payload.requirement_id)
+        if not previous:
+            raise ScopeError(409, "This requirement has no previous criteria to revise.")
+
+        sources = _sources(requirement)
+        source = sources[0] if sources else None
+        evidence = {**source, "end_offset": source["start_offset"] + len(source["quote"])} if source else None
+        at, actor = scope_history.now(), session.info["owner"]
+        rows = [VerificationCriterion(
+            **_definition(row), analysis_id=analysis_id, requirement_id=row.requirement_id, scope_version=scope.version,
+            deliverable_ids=row.deliverable_ids, supporting_evidence=evidence, created_at=at, created_by=actor,
+            history=[{"action": "revise", "by": actor, "at": at, "status": "not_started",
+                      "previous_criterion_id": str(row.id)}],
+        ) for row in previous]
+        session.add_all(rows)
+    return {"criteria": [_response(row, scope) for row in rows]}
+
+
+def _affected_rows(session, analysis_id, requirement_id):
+    rows = session.scalars(_query(analysis_id).where(
+        VerificationCriterion.requirement_id == requirement_id,
+        VerificationCriterion.affected_in_version.is_not(None),
+    ).order_by(VerificationCriterion.affected_in_version.desc(), VerificationCriterion.created_at,
+               VerificationCriterion.id)).all()
+    return [row for row in rows if row.affected_in_version == rows[0].affected_in_version]
+
+
 def generate(session, analysis_id, payload, settings, rate_limit):
+    if payload.revise_previous:
+        return _revise_previous(session, analysis_id, payload)
     _, requirement = _current_target(session, analysis_id, payload)
     existing = _active_rows(session, analysis_id, payload.requirement_id)
     if existing:

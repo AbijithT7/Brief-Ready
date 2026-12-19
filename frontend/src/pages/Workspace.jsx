@@ -365,7 +365,7 @@ function ReviewWorkspace({ initial }) {
             aria-current={key === view ? 'page' : undefined}
             onClick={() => changeView(key)}
           >
-            <Icon size={16} />{label}<span>{counts[key]}</span>
+            <Icon size={16} /><span className="workspace-tab-label">{label}</span><span>{counts[key]}</span>
           </button>
         ))}
       </nav>
@@ -475,7 +475,10 @@ function ReviewWorkspace({ initial }) {
       {exportOpen && <ExportDialog analysis={analysis} notes={notes} onClose={() => setExportOpen(false)} />}
       {scopeReview && (
         <ScopeTimeMachine analysisId={id} projectName={analysis.project_name} canSubmit={!isDemo} initialSubmissionId={scopeReview.submissionId}
-          onClose={() => setScopeReview(null)} />
+          onClose={() => setScopeReview(null)} onOpenVerification={verificationAvailable ? () => {
+            setScopeReview(null)
+            requestAnimationFrame(() => goToReviewSection('deliverables', 'acceptance-criteria'))
+          } : undefined} />
       )}
     </div>
   )

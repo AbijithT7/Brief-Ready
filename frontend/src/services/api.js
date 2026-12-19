@@ -372,9 +372,9 @@ export async function listAcceptanceCriteria(id, signal) {
   }
 }
 
-export function generateAcceptanceCriteria(id, requirementId, version) {
+export function generateAcceptanceCriteria(id, requirementId, version, revisePrevious = false) {
   return request(criteriaPath(id) + '/generate', {
-    method: 'POST', body: { requirement_id: requirementId, expected_scope_version: version },
+    method: 'POST', body: { requirement_id: requirementId, expected_scope_version: version, ...(revisePrevious && { revise_previous: true }) },
   })
 }
 

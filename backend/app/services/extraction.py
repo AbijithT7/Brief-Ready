@@ -519,6 +519,15 @@ def compare_scope_requirement(
     modification = _SCOPE_MODIFICATION.search(statement)
     if modification and _matches_old_target(modification["target"], old):
         return "modified"
+    # An explicit correction can change a count on the same requirement even when
+    # the requirement has no named slot such as a budget or deadline.
+    if _is_revision_statement(statement) and not binary:
+        old_counts, new_counts = _NUMERIC_TOKEN.findall(old), _NUMERIC_TOKEN.findall(new)
+        if len(old_counts) == len(new_counts) == 1 and old_counts != new_counts:
+            old_pattern = _text_key(_NUMERIC_TOKEN.sub(" count ", old))
+            new_pattern = _text_key(_NUMERIC_TOKEN.sub(" count ", new)).removeprefix("actually ")
+            if old_pattern == new_pattern:
+                return "modified"
     if _slot_values_conflict(previous, proposed):
         if _is_revision_statement(statement) and not binary:
             return "modified"

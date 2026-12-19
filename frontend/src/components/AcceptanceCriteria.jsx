@@ -12,7 +12,7 @@ const statuses = {
 }
 const criterionTones = { not_started: 'neutral', in_progress: 'active', needs_review: 'pending', passed: 'positive', failed: 'negative' }
 const events = {
-  generate: 'Draft generated', edit_definition: 'Criterion edited', approve_definition: 'Criterion approved',
+  generate: 'Draft generated', revise: 'Draft copied for re-verification', edit_definition: 'Criterion edited', approve_definition: 'Criterion approved',
   start: 'Verification started', attach_evidence: 'Evidence attached', submit: 'Submitted for review',
   approve: 'Marked Passed', reject: 'Marked Failed', scope_changed: 'Scope changed',
 }
@@ -46,6 +46,9 @@ function Criterion({ criterion, busy, change, attach, openScope, actorLabel, tas
       Scope version {criterion.scope_version} · {approval ? 'Criterion approved' : status === 'not_started' ? 'Proposed criterion' : 'Existing criterion'}
       {decision && (status === 'passed' || status === 'failed') && <> · Reviewed by {actorLabel(decision.by)}</>}
     </p>
+    {!impact && criterion.origin === 'revision' && !approval && <p className="small-text">
+      Review the copied steps and expected result against the updated requirement before approval.
+    </p>}
     {!impact && <ol className="criterion-stages" aria-label="Verification stages">
       {['Define', 'Verify', 'Review', 'Decision'].map((label, index) => (
         <li key={label} aria-current={stage === index ? 'step' : undefined} data-complete={index < stage}>{label}</li>
@@ -181,6 +184,8 @@ export default function AcceptanceCriteria({ analysisId, tasks, scopeOpen, openS
   const ready = new Set(current.map(row => row.requirement_id))
   const targets = scope?.requirements.filter(row => !ready.has(row.id)) ?? []
   const target = targets.find(row => row.id === selectedId) ?? targets[0]
+  const affectedTargets = new Set(historical.map(row => row.requirement_id))
+  const needsReverification = targets.filter(row => affectedTargets.has(row.id))
 
   async function run(work, kind = 'save') {
     setOperation(kind)
@@ -210,6 +215,7 @@ export default function AcceptanceCriteria({ analysisId, tasks, scopeOpen, openS
     {scope && <>
       <div className="acceptance-fields criterion-progress review-criterion-overview" aria-live="polite">
         <p><strong>{passed} of {current.length} current criteria passed</strong> · Scope version {scope.version}</p>
+        {needsReverification.length > 0 && <p>{needsReverification.length} approved {needsReverification.length === 1 ? 'requirement needs' : 'requirements need'} re-verification.</p>}
         <progress value={passed} max={Math.max(current.length, 1)} aria-label="Acceptance verification progress" />
         <dl className="review-criterion-counts">
           <div data-tone="positive"><dt>Passed</dt><dd>{passed}</dd></div>
@@ -228,13 +234,17 @@ export default function AcceptanceCriteria({ analysisId, tasks, scopeOpen, openS
       }}>
         <label className="field"><span>Approved requirement</span>
           <select value={target.id} disabled={busy} onChange={event => { select(event.target.value); setClarification(null) }}>
-            {targets.map(row => <option key={row.id} value={row.id}>{row.description}</option>)}
+            {targets.map(row => <option key={row.id} value={row.id}>{affectedTargets.has(row.id) ? 'Re-verify: ' : ''}{row.description}</option>)}
           </select>
         </label>
         <div className="inline-actions">
           <button type="submit" className="button secondary small" disabled={busy} data-progress aria-busy={generating}>
             {generating ? 'Generating acceptance criteria…' : 'Generate acceptance criteria'}
           </button>
+          {affectedTargets.has(target.id) && <button type="button" className="button secondary small" disabled={busy}
+            onClick={() => run(() => generateAcceptanceCriteria(analysisId, target.id, scope.version, true))}>
+            Copy previous criteria for revision
+          </button>}
         </div>
       </form>}
       {clarification?.version === scope.version && <p role="status" className="small-text">Clarification needed · {clarification.text}</p>}

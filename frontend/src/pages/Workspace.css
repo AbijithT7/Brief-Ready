@@ -47,10 +47,19 @@
 }
 
 .project-workspace .section-nav button[aria-current] { background: transparent; }
-.project-workspace .section-nav button > span {
+.project-workspace .section-nav button > span:last-child {
   margin-inline-start: auto;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
+}
+
+.project-workspace .section-nav .workspace-tab-label {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
 }
 
 .project-workspace .workspace-grid {
@@ -309,6 +318,8 @@
 @media (max-width: 575px) {
   .project-workspace .workspace-heading { margin-block: 8px 12px; row-gap: 10px; }
   .project-workspace .section-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; margin-bottom: 12px; }
+  .project-workspace .section-nav button { gap: 5px; padding-inline: 7px; min-height: 48px; }
+  .project-workspace .section-nav button > span:last-child { padding-inline: 5px; }
   .project-workspace .section-nav::before {
     bottom: auto;
     width: calc((100% - 8px) / 2);
@@ -328,6 +339,10 @@
   .project-workspace :is(.scope-dialog, .simulator-dialog) { width: calc(100% - 18px); }
   .project-workspace :is(.scope-dialog, .simulator-dialog, .acceptance-criterion) .button.small { min-height: var(--control-size); }
   .simulator-dialog .simulator-answer-jump { display: inline-flex; min-height: 44px; }
+}
+
+@media (max-width: 360px) {
+  .project-workspace .section-nav button > svg { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -176,14 +176,15 @@ def _snapshot_document(analysis, snapshot):
     ]
     # The workspace checklist is mutable. Rebuild the deliverables from the selected snapshot.
     document = AnalysisResponse(
-        analysis_id=analysis.analysis_id, project_name=analysis.project_name, updated_at=snapshot.approved_at,
+        analysis_id=analysis.analysis_id, project_name=analysis.project_name, project_type=analysis.project_type,
+        updated_at=snapshot.approved_at,
         items=items, questions=questions, vague_terms=[],
     )
     document.checklist = generate(document, short_titles=True)
     return document
 
 
-def render_pdf(analysis, *, snapshot=None) -> bytes:
+def render_pdf(analysis, *, snapshot=None, criteria=(), awaiting_revision=()) -> bytes:
     font = load_font()
     bold_font = load_bold_font() if font is not None else None
     if snapshot is None:
@@ -323,6 +324,7 @@ def render_pdf(analysis, *, snapshot=None) -> bytes:
         brd["deliverables"],
         brd["outstanding"],
         brd["evidence"],
+        snapshot,
     ])
 
     if has_body:
@@ -378,6 +380,9 @@ def render_pdf(analysis, *, snapshot=None) -> bytes:
 
         # 1. Project overview
         start_section("Project overview", 50)
+        render_entry("Project type", "", analysis.project_type or "Website")
+        if snapshot is not None:
+            render_entry("Scope approval", "", f"Version {snapshot.version} approved at {snapshot.approved_at}.")
         for para in brd["overview"]:
             lines = wrap(para, BODY_WIDTH, 10)
             ensure_space(14.5 * len(lines) + 8)
@@ -459,7 +464,26 @@ def render_pdf(analysis, *, snapshot=None) -> bytes:
                     render_entry(meta_left, priority, row["text"])
                 y -= 2
 
-        # 8. Source evidence appendix
+        if snapshot is not None:
+            start_section("Definition of Done", 55)
+            for requirement in awaiting_revision:
+                render_entry("Re-verification needed", "", requirement)
+            for check in criteria:
+                status = check.status.replace("_", " ").capitalize()
+                render_entry(f"Criterion from scope version {check.scope_version}", status, check.title, bold_body=True)
+                render_entry("Approved requirement", "", check.requirement.description)
+                render_entry("Verification steps", "", check.verification_steps)
+                render_entry("Expected result", "", check.expected_result)
+                review = next((event for event in reversed(check.history) if event.action in {"approve", "reject"}), None)
+                if review and check.status in {"passed", "failed"}:
+                    render_entry("Human review", "", f"{status} at {review.at}. {review.note or ''}".strip())
+                for evidence in check.evidence:
+                    details = "\n".join(filter(None, (evidence.label, evidence.notes, evidence.url)))
+                    render_entry("Verification evidence", "", details)
+            if not criteria and not awaiting_revision:
+                render_entry("", "", "No verification criteria were recorded for this scope version.")
+
+        # Source evidence appendix
         if brd["evidence"]:
             start_section("Source evidence appendix", 64)
             for item_ev in brd["evidence"]:

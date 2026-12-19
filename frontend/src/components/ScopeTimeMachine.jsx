@@ -17,7 +17,7 @@ const impactLabels = {
   acceptance_criterion: 'Acceptance criterion', project_decision: 'Project decision',
 }
 
-export default function ScopeTimeMachine({ analysisId, projectName, canSubmit = true, initialSubmissionId, onClose }) {
+export default function ScopeTimeMachine({ analysisId, projectName, canSubmit = true, initialSubmissionId, onClose, onOpenVerification }) {
   const dialog = useRef(null)
   const proposalHeading = useRef(null)
   const updateField = useRef(null)
@@ -31,6 +31,7 @@ export default function ScopeTimeMachine({ analysisId, projectName, canSubmit = 
   const busy = action !== null
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [affectedChecks, setAffectedChecks] = useState(0)
   const [message, setMessage] = useState('')
 
   useEffect(() => {
@@ -123,9 +124,14 @@ export default function ScopeTimeMachine({ analysisId, projectName, canSubmit = 
     setAction('review')
     setError('')
     setNotice('')
+    setAffectedChecks(0)
     try {
       const updated = await reviewScopeChange(analysisId, submission.id, change.id, decision, latest.version)
       setSubmission(updated)
+      const savedChange = updated.changes.find(row => row.id === change.id)
+      if (decision === 'approved') {
+        setAffectedChecks(savedChange?.impacts.filter(impact => impact.id.startsWith('criterion:')).length ?? 0)
+      }
       setNotice(decision === 'approved' ? 'Change approved and a new scope version published.' : 'Change rejected.')
       const versionRows = await getScopeVersions(analysisId)
       setVersions(versionRows)
@@ -198,6 +204,10 @@ export default function ScopeTimeMachine({ analysisId, projectName, canSubmit = 
           <>
             {error && <ErrorMessage message={error} retry={!latest ? () => load() : null} />}
             {notice && <p className="small-text" role="status"><span className="motion-confirm confirmation-text" key={notice}>{notice}</span></p>}
+            {affectedChecks > 0 && onOpenVerification && <div className="inline-actions">
+              <p className="small-text">{affectedChecks} {affectedChecks === 1 ? 'criterion needs' : 'criteria need'} re-verification.</p>
+              <button type="button" className="button secondary small" onClick={onOpenVerification}>Open Definition of Done</button>
+            </div>}
             {!latest ? (
               <section className="scope-empty">
                 <h3>No approved scope yet</h3>

@@ -1,6 +1,7 @@
 ﻿"""Answer questions using the saved brief and its review state."""
 
 import json
+import logging
 import re
 
 from google import genai
@@ -11,6 +12,7 @@ _STOP_WORDS = set(
     "a an are about and can could do does explain for from how i in is it me my of on or please "
     "show tell that the their this to what when where which who why will with would you".split()
 )
+logger = logging.getLogger(__name__)
 
 
 def _terms(value):
@@ -21,15 +23,18 @@ def _bullet_list(lines):
     return "\n".join(f"- {line}" for line in lines)
 
 
-def answer(project, question, settings, *, snapshot=None, criteria=(), proposals=()):
+def answer(project, question, settings, *, snapshot=None, criteria=(), awaiting_revision=(), proposals=()):
     if re.search(r"\b(?:definition of done|acceptance criteria|acceptance checks|verification)\b", question, re.I):
-        if criteria:
-            checks = _bullet_list(
+        if criteria or awaiting_revision:
+            checks = [
+                f"Re-verification needed: {requirement}" for requirement in awaiting_revision[:4]
+            ]
+            checks.extend(
                 f"{criterion.title} ({criterion.status.replace('_', ' ')}). "
                 f"Expected result: {criterion.expected_result}"
-                for criterion in criteria[:4]
+                for criterion in criteria[:4 - len(checks)]
             )
-            return f"Here are the saved Definition of Done checks for scope version {snapshot.version}.\n{checks}"
+            return f"Here is Definition of Done for scope version {snapshot.version}.\n{_bullet_list(checks)}"
         if snapshot:
             return (f"Scope version {snapshot.version} is approved. It has no saved Definition of Done checks. "
                     "Open Deliverables to generate acceptance criteria for an approved requirement.")
@@ -77,12 +82,13 @@ def answer(project, question, settings, *, snapshot=None, criteria=(), proposals
     if re.search(r"\b(?:requirements?|analysis|brief|missing|unclear)\b", question, re.I) and facts:
         return f"Here is what {project.project_name} records:\n{_bullet_list((matches or facts)[:4])}"
 
-    if matches and settings.guide_api_key and settings.guide_model:
+    if matches and settings.guide_api_key and settings.guide_api_key.get_secret_value().strip():
+        model = settings.guide_model.strip() or settings.gemini_model.strip() or "gemini-3.5-flash-lite"
         try:
             with genai.Client(api_key=settings.guide_api_key.get_secret_value(),
                               http_options=types.HttpOptions(timeout=10000)) as client:
                 result = client.models.generate_content(
-                    model=settings.guide_model,
+                    model=model,
                     contents=json.dumps({"brief_facts": [fact[:2000] for fact in matches[:8]], "question": question}),
                     config=types.GenerateContentConfig(
                         max_output_tokens=300,
@@ -93,10 +99,10 @@ def answer(project, question, settings, *, snapshot=None, criteria=(), proposals
                         ),
                     ),
                 )
-                if result.text:
-                    return result.text
-        except Exception:
-            pass
+                if result.text and result.text.strip():
+                    return result.text.strip()
+        except Exception as exc:
+            logger.info("Abira provider unavailable, using saved brief facts (%s)", type(exc).__name__)
     if matches:
         return "Here is the related information saved in this brief:\n" + _bullet_list(matches[:3])
     return "I couldn't find that detail in this brief. Try naming a saved requirement, vague term, or deliverable."

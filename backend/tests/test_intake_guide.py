@@ -1,6 +1,33 @@
+import pytest
+from pydantic import SecretStr
 from sqlalchemy.orm import Session
 
 from app.models import Analysis, ExtractedItem, ScopeSubmission, VagueTerm, VerificationCriterion
+
+from .gemini_fakes import gemini_response, reply_with
+from .test_scope_history import saved_brief
+
+
+@pytest.mark.parametrize(("guide_model", "gemini_model", "expected_model"), [
+    ("", "", "gemini-3.5-flash-lite"),
+    ("", "extraction-model", "extraction-model"),
+    ("guide-model", "extraction-model", "guide-model"),
+])
+def test_guide_selects_a_model_when_only_its_key_is_configured(
+    client, app, gemini_http, guide_model, gemini_model, expected_model,
+):
+    quote = "Offer pickup at the Orchard depot."
+    brief = saved_brief(client, gemini_http, (quote, "feature"))
+    app.state.settings.guide_api_key = SecretStr("guide-fixture-key")
+    app.state.settings.guide_model = guide_model
+    app.state.settings.gemini_model = gemini_model
+    gemini_http.reset_mock()
+    reply_with(gemini_http, gemini_response("Pickup is available at the Orchard depot."))
+    response = client.post(f"/api/analyses/{brief['analysis_id']}/assistant", json={"question": "Where is pickup?"})
+    assert response.status_code == 200
+    assert response.json()["answer"] == "Pickup is available at the Orchard depot."
+    gemini_http.assert_called_once()
+    assert gemini_http.call_args.args[0].url.path.endswith(f"/models/{expected_model}:generateContent")
 
 
 def test_guide_uses_owned_review_state_and_says_when_a_fact_is_missing(client, app):

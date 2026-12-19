@@ -109,6 +109,7 @@
 .global-header-start { gap: 7px; }
 .global-header-start.active { outline: 1px solid var(--focus-ring); outline-offset: 2px; }
 .global-header-account { margin-inline-start: 10px; }
+.global-header .mobile-sign-in, #mobile-assistant-slot { display: none; }
 
 .global-header-toggle {
   display: none;
@@ -136,14 +137,32 @@
 }
 
 @media (max-width: 900px) {
+  .global-header {
+    z-index: 46;
+    background: #101113;
+    border-block-end-color: var(--line);
+  }
   .global-header-inner { width: calc(100% - 32px); }
   .global-header-brand .brand-logo-image { width: clamp(116px, 36vw, 148px); }
   .global-header-toggle { position: relative; z-index: 2; display: inline-flex; }
+  .global-header-actions .desktop-sign-in { display: none; }
+  .global-header .mobile-sign-in {
+    display: inline-flex;
+    margin-inline-start: auto;
+    padding-inline: 10px;
+    border-color: var(--line-strong);
+    color: var(--ink);
+  }
+  #mobile-assistant-slot:not(:empty) { display: flex; margin-inline-start: auto; }
+  .mobile-sign-in + #mobile-assistant-slot:not(:empty),
+  .global-header-account + #mobile-assistant-slot:not(:empty),
+  .mobile-sign-in ~ .global-header-toggle,
+  #mobile-assistant-slot:not(:empty) + .global-header-toggle { margin-inline-start: 6px; }
   .global-header-account { margin-inline-start: auto; }
-  .global-header-account + .global-header-toggle { margin-inline-start: 8px; }
+  .global-header-account ~ .global-header-toggle { margin-inline-start: 6px; }
   .global-header-panel {
     position: absolute;
-    inset: auto 0 auto;
+    inset-inline: 0;
     margin-inline-start: 0;
     top: calc(100% + 6px);
     display: none;
@@ -176,11 +195,20 @@
     padding-block-start: 8px;
   }
   .global-header-actions .button { flex: 1; justify-content: center; }
+  .global-header-panel { max-height: calc(100dvh - var(--global-header-height) - 12px); overflow-y: auto; overscroll-behavior: contain; }
+}
+
+@media (max-width: 575px) {
+  .global-header-inner { width: calc(100% - 24px); }
+  .global-header-panel { inset-inline: -4px; }
+  .global-header-nav a { min-height: 46px; font-size: 14px; }
+  .global-header-actions { flex-wrap: wrap; }
+  .global-header-actions .button { min-height: 46px; }
 }
 
 @media (max-width: 360px) {
-  .global-header-inner { width: calc(100% - 24px); }
   .global-header-brand .brand-logo-image { width: 112px; }
+  .global-header .mobile-sign-in { padding-inline: 8px; font-size: 13px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
