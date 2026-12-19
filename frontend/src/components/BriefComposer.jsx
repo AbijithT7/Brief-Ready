@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, FileInput, FilePlus2, LoaderCircle } from 'lucide-react'
+import { ArrowRight, FileInput, FilePlus2, Globe, LayoutDashboard, LoaderCircle, Smartphone, Wrench } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { ErrorMessage } from './States'
 import { EXAMPLE_NAME, EXAMPLE_SOURCE, isExampleSource } from '../data/example'
 import { createAnalysis, mockMode } from '../services/api'
+import { AttachmentLimits, AttachmentList, AttachmentPicker } from './IntakeAttachments'
 
-const PROJECT_TYPES = ['Website', 'Mobile app', 'Dashboard', 'Internal tool']
+const PROJECT_TYPES = [['Website', Globe], ['Mobile app', Smartphone], ['Dashboard', LayoutDashboard], ['Internal tool', Wrench]]
 
 export default function BriefComposer({ draft, setDraft, autoFocusField = false }) {
   const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
   const [loaded, setLoaded] = useState(false)
   const projectRef = useRef(null)
@@ -26,6 +28,7 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
 
   const customDraft = mockMode && draft.source_text.trim() && !isExampleSource(draft.source_text)
   const projectType = draft.project_type || 'Website'
+  const files = draft.files || []
 
   function change(field, value) {
     setError('')
@@ -48,18 +51,19 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
       projectRef.current?.focus()
       return
     }
-    if (!draft.source_text.trim()) {
-      setError('Paste a client request to continue.')
+    if (!draft.source_text.trim() && !files.length) {
+      setError('Paste a client request or attach a reference file to continue.')
       requestRef.current?.focus()
       return
     }
 
     setBusy(true)
+    setProgress('Analysing request…')
     setError('')
     const controller = new AbortController()
     submission.current = controller
     try {
-      const id = await createAnalysis({ ...draft, project_name: draft.project_name.trim() }, controller.signal)
+      const id = await createAnalysis({ ...draft, project_name: draft.project_name.trim() }, controller.signal, setProgress)
       if (controller.signal.aborted) return
       setDraft({ project_name: '', source_text: '', project_type: 'Website' })
       navigate(`/analyses/${id}`, { state: { from: '/workspace' } })
@@ -82,9 +86,6 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
           <span className="icon-tile"><FilePlus2 size={18} /></span>
           <h2 id="intake-title">New analysis</h2>
         </div>
-        <button type="button" className="button secondary small" onClick={loadExample} disabled={busy}>
-          <FileInput size={14} />Load example
-        </button>
       </div>
       <form onSubmit={submit} noValidate>
         <div className="form-body">
@@ -104,18 +105,12 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
           <div className="field">
             <span className="field-label" id="project-type-label">Project type</span>
             <div className="type-picker" role="radiogroup" aria-labelledby="project-type-label">
-              {PROJECT_TYPES.map(type => (
-                <button
-                  key={type}
-                  type="button"
-                  role="radio"
-                  aria-checked={projectType === type}
-                  className="type-option"
-                  disabled={busy}
-                  onClick={() => change('project_type', type)}
-                >
-                  {type}
-                </button>
+              {PROJECT_TYPES.map(([type, Icon]) => (
+                <label key={type} className="type-option">
+                  <input className="type-option-input" type="radio" name="project-type" checked={projectType === type}
+                    disabled={busy} onChange={() => change('project_type', type)} />
+                  <Icon size={16} aria-hidden="true" />{type}
+                </label>
               ))}
             </div>
           </div>
@@ -129,7 +124,6 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
               ref={requestRef}
               rows={5}
               placeholder="Paste your client’s message, email thread, or project notes…"
-              required
               value={draft.source_text}
               disabled={busy}
               onChange={e => change('source_text', e.target.value)}
@@ -138,14 +132,26 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
               }}
             />
           </div>
+          <AttachmentList files={files} onChange={next => change('files', next)} disabled={busy} />
+          <AttachmentLimits />
           {error && <ErrorMessage message={error} />}
           <span className="sr-only" role="status">{loaded ? 'Example request loaded.' : ''}</span>
         </div>
         <div className="form-actions">
-          <span className="small-text composer-hint">
-            <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to analyse · <kbd>Enter</kbd> for a new line
-          </span>
+          <div className="intake-options">
+            <button type="button" className="button secondary small" onClick={loadExample} disabled={busy}>
+              <FileInput size={15} />Load example
+            </button>
+            <select className="intake-scan" aria-label="Analysis depth" value={draft.analysis_depth || 'quick'}
+              onChange={event => change('analysis_depth', event.target.value)} disabled={busy}>
+              <option value="quick">Quick scan</option>
+              <option value="standard">Standard</option>
+              <option value="thorough">Thorough</option>
+            </select>
+          </div>
           <div className="inline-actions composer-cta-group">
+            {!busy && <AttachmentPicker files={files} onChange={next => change('files', next)} onError={setError}
+              className="button secondary" />}
             {busy && (
               <button type="button" className="button secondary" onClick={cancelInFlight}>
                 Stop
@@ -153,7 +159,7 @@ export default function BriefComposer({ draft, setDraft, autoFocusField = false 
             )}
             <button className="button primary analyse-button" type="submit" disabled={busy} data-progress aria-busy={busy}>
               {busy
-                ? <><LoaderCircle size={16} className="spin" />Opening brief…</>
+                ? <><LoaderCircle size={16} className="spin" /><span role="status">{progress}</span></>
                 : <>{customDraft ? 'Open draft' : 'Analyse request'}<ArrowRight size={16} /></>}
             </button>
           </div>

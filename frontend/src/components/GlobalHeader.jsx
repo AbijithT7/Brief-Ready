@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Menu as MenuIcon, PenLine, X } from 'lucide-react'
+import { Menu as MenuIcon, PenLine, X } from 'lucide-react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { EXAMPLE_ID } from '../data/example'
@@ -13,13 +13,10 @@ export default function GlobalHeader() {
   const [menu, setMenu] = useState({ key, open: false })
   const navRef = useRef(null)
   const toggleRef = useRef(null)
-  const exploreRef = useRef(null)
   const menuOpen = menu.key === key && menu.open
   const isExamplePath = pathname === `/analyses/${EXAMPLE_ID}` || pathname === '/example'
-  const isWorkspacePath = pathname === '/workspace' || pathname === '/account'
+  const isWorkspacePath = pathname === '/workspace'
     || (pathname.startsWith('/analyses/') && !isExamplePath)
-  const startPath = isDemo ? '/workspace' : '/new'
-  const startLabel = isDemo ? 'Explore demo' : 'Start a Brief'
 
   if (menu.key !== key) setMenu({ key, open: false })
 
@@ -47,15 +44,6 @@ export default function GlobalHeader() {
     }
   }, [menuOpen, key])
 
-  useEffect(() => {
-    function closeExplore(event) {
-      const explore = exploreRef.current
-      if (explore?.open && !explore.contains(event.target)) explore.open = false
-    }
-    document.addEventListener('pointerdown', closeExplore)
-    return () => document.removeEventListener('pointerdown', closeExplore)
-  }, [])
-
   return (
     <>
       <a className="skip-link" href="#main-content">Skip to content</a>
@@ -70,7 +58,6 @@ export default function GlobalHeader() {
             className={`global-header-panel${menuOpen ? ' open' : ''}`}
             onClick={event => {
               if (!event.target.closest('a')) return
-              if (exploreRef.current) exploreRef.current.open = false
               setOpen(false)
             }}
           >
@@ -78,39 +65,28 @@ export default function GlobalHeader() {
               <NavLink to="/workspace" className={() => (isWorkspacePath ? 'active' : '')}
                 aria-current={isWorkspacePath ? 'page' : undefined}>Workspace</NavLink>
               <NavLink to="/library">Brief Library</NavLink>
+              <NavLink to={`/analyses/${EXAMPLE_ID}`} className={isExamplePath ? 'active' : ''}
+                aria-current={isExamplePath ? 'page' : undefined}>Example brief</NavLink>
+              {!isAuthenticated && (
+                <Link to="/#how-it-works" aria-current={pathname === '/' && hash === '#how-it-works' ? 'location' : undefined}>
+                  How it works
+                </Link>
+              )}
             </nav>
-            <details className="global-header-explore" ref={exploreRef} key={key} onKeyDown={event => {
-              if (event.key !== 'Escape' || !event.currentTarget.open) return
-              event.preventDefault()
-              event.currentTarget.open = false
-              event.currentTarget.querySelector('summary')?.focus()
-            }}>
-              <summary>Explore <ChevronDown size={14} aria-hidden="true" /></summary>
-              <nav className="global-header-explore-links" aria-label="Explore BriefReady">
-                <Link to="/#how-it-works" className={pathname === '/' && hash === '#how-it-works' ? 'active' : ''}
-                  aria-current={pathname === '/' && hash === '#how-it-works' ? 'location' : undefined}>How it works</Link>
-                <NavLink to={`/analyses/${EXAMPLE_ID}`} className={isExamplePath ? 'active' : ''}
-                  aria-current={isExamplePath ? 'page' : undefined}>
-                  Example brief
-                </NavLink>
-              </nav>
-            </details>
-            <div className={`global-header-actions${isLoading ? ' is-loading' : ''}`} aria-busy={isLoading}>
-              {isAuthenticated ? (
-                <>
-                  <Link to={startPath} className="button primary global-header-start">
-                    <PenLine size={15} aria-hidden="true" />{startLabel}
-                  </Link>
-                  <AccountMenu />
-                </>
-              ) : (
-                <>
+            {!isDemo && (
+              <div className={`global-header-actions${isLoading ? ' is-loading' : ''}`} aria-busy={isLoading}>
+                {isAuthenticated ? (
+                  <NavLink to="/new" className="button primary global-header-start">
+                    <PenLine size={15} aria-hidden="true" />Start a Brief
+                  </NavLink>
+                ) : <>
                   <Link to="/login" className="button global-header-sign-in">Sign in</Link>
                   <Link to="/register" className="button secondary">Sign up</Link>
-                </>
-              )}
-            </div>
+                </>}
+              </div>
+            )}
           </div>
+          {isAuthenticated && <AccountMenu className="global-header-account" />}
           <button
             ref={toggleRef}
             type="button"

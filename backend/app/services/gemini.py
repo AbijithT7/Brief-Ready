@@ -7,7 +7,7 @@ from google.genai import errors, types
 
 from ..config import Settings
 from ..schemas.extraction import GeminiExtraction, ScopeExtraction
-from .prompts import PROJECT_TYPE_INSTRUCTION, SCOPE_INSTRUCTION, SYSTEM_INSTRUCTION, build_extraction_input
+from .prompts import ANALYSIS_DEPTH_INSTRUCTIONS, PROJECT_TYPE_INSTRUCTION, SCOPE_INSTRUCTION, SYSTEM_INSTRUCTION, build_extraction_input
 from .providers import ExtractionError, provider_http_error, provider_network_error, provider_timeout, validate_conversation
 
 logger = logging.getLogger(__name__)
@@ -33,12 +33,14 @@ def _read_extraction(response: types.GenerateContentResponse, schema=GeminiExtra
 
 def extract_requirements(
     source: str, settings: Settings, *, scope_context: dict | None = None, project_type: str | None = None,
+    analysis_depth: str = "quick",
 ) -> GeminiExtraction:
     validate_conversation(source, settings)
     schema = ScopeExtraction if scope_context is not None else GeminiExtraction
     instruction = SYSTEM_INSTRUCTION + (SCOPE_INSTRUCTION if scope_context is not None else "")
     if project_type is not None:
         instruction += PROJECT_TYPE_INSTRUCTION
+    instruction += ANALYSIS_DEPTH_INSTRUCTIONS[analysis_depth]
     return generate_structured(build_extraction_input(source, scope_context, project_type), instruction, schema, settings)
 
 

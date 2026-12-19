@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
@@ -5,9 +6,15 @@ import BriefComposer from '../components/BriefComposer'
 import BrieflyCallout from '../components/BrieflyCallout'
 import PixelHeading from '../components/PixelHeading'
 import { EXAMPLE_ID } from '../data/example'
+import { useBriefly } from '../context/BrieflyContext'
 
 export default function NewBrief({ draft, setDraft }) {
   const { isDemo } = useAuth()
+  const { setPageContext, clearPageContext } = useBriefly()
+  useEffect(() => {
+    setPageContext({ page: 'new', draft, analysis: null, activeSection: '', jumpHandlers: null })
+    return () => clearPageContext('new')
+  }, [draft, setPageContext, clearPageContext])
   return (
     <div className="page-stack narrow-stack">
       <Link to="/workspace" className="back-link"><ArrowLeft size={15} />Back to workspace</Link>

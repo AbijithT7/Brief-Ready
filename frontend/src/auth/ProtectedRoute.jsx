@@ -4,7 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import AuthSessionState from './AuthSessionState'
 
 export default function ProtectedRoute({ children }) {
-  const { status, user, mockMode, refresh, expired } = useAuth()
+  const { status, user, mockMode, refresh, expired, signedOut } = useAuth()
   const location = useLocation()
 
   if (mockMode) return children
@@ -14,6 +14,7 @@ export default function ProtectedRoute({ children }) {
   }
 
   if (status !== 'authenticated') {
+    if (signedOut) return <Navigate to="/login" replace state={{ signedOut: true }} />
     const next = location.pathname + location.search + location.hash
     return <Navigate to={`/login?next=${encodeURIComponent(next)}${expired ? '&expired=1' : ''}`} replace />
   }

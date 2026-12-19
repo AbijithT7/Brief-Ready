@@ -8,12 +8,14 @@ import { EXAMPLE_ID, EXAMPLE_NAME, EXAMPLE_SOURCE, isExampleSource } from '../da
 import { createAnalysis, mockMode } from '../services/api'
 
 const MIN_ANALYSIS_MS = 1800
+const analysisDepth = model => model === 'Thorough' ? 'thorough' : model === 'Standard' ? 'standard' : 'quick'
 
 export default function Landing({ setDraft }) {
   const navigate = useNavigate()
   const { isAuthenticated, isDemo, isLoading } = useAuth()
   const { setMood, setStatusNote, setPageContext } = useBriefly()
   const [pending, setPending] = useState(false)
+  const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
   const submission = useRef(null)
 
@@ -36,11 +38,13 @@ export default function Landing({ setDraft }) {
     }
   }, [pending, error, setMood, setStatusNote])
 
-  function saveDraft({ prompt, projectName, platform }) {
+  function saveDraft({ prompt, projectName, platform, model, files }) {
     setDraft(current => ({
       project_name: projectName || current.project_name,
       source_text: prompt || current.source_text,
       project_type: platform || current.project_type,
+      analysis_depth: analysisDepth(model),
+      files,
     }))
   }
 
@@ -49,7 +53,7 @@ export default function Landing({ setDraft }) {
       navigate('/workspace')
       return
     }
-    if (values && (values.prompt || values.projectName)) saveDraft(values)
+    if (values && (values.prompt || values.projectName || values.files?.length)) saveDraft(values)
     navigate('/new')
   }
 
@@ -61,15 +65,19 @@ export default function Landing({ setDraft }) {
     analyse(values)
   }
 
-  async function analyse({ prompt, projectName, platform }) {
+  async function analyse({ prompt, projectName, platform, model, files }) {
     submission.current?.abort()
     const controller = new AbortController()
     submission.current = controller
     setPending(true)
+    setProgress('Analysing request…')
     setError('')
     try {
       const [id] = await Promise.all([
-        createAnalysis({ project_name: projectName.trim(), source_text: prompt, project_type: platform }, controller.signal),
+        createAnalysis({
+          project_name: projectName.trim(), source_text: prompt, project_type: platform,
+          analysis_depth: analysisDepth(model), files,
+        }, controller.signal, setProgress),
         new Promise(resolve => setTimeout(resolve, MIN_ANALYSIS_MS)),
       ])
       if (controller.signal.aborted) return
@@ -78,7 +86,6 @@ export default function Landing({ setDraft }) {
       if (err.name === 'AbortError') return
       setPending(false)
       if (err.status === 401) {
-        saveDraft({ prompt, projectName, platform })
         navigate('/new')
         return
       }
@@ -122,6 +129,7 @@ export default function Landing({ setDraft }) {
       exampleHref={`/analyses/${EXAMPLE_ID}`}
       submitLabel={submitLabel}
       pending={pending}
+      progress={progress}
       error={error}
       signedIn={isAuthenticated}
       sessionLoading={isLoading}

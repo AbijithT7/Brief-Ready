@@ -10,6 +10,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger"
 import BrandLogo from "./BrandLogo"
 import ClarityStoriesSection from "./ClarityStoriesSection"
 import { useMenuViewport } from "../hooks/useMenuViewport"
+import { AttachmentLimits, AttachmentList, AttachmentPicker } from "./IntakeAttachments"
 import { magnetize, resetPointerMotion } from "../utils/motion"
 
 /*
@@ -56,7 +57,7 @@ export type MosaicSubmit = {
   projectName: string
   platform: string
   model: string
-  files: string[]
+  files: File[]
 }
 
 export interface MosaicPromptTemplateProps {
@@ -66,6 +67,7 @@ export interface MosaicPromptTemplateProps {
   prompts?: string[]
   platforms?: MosaicPlatform[]
   models?: string[]
+  progress?: string
   features?: MosaicFeature[]
   featuresTitle?: string
   featuresLede?: string
@@ -127,7 +129,6 @@ const DEFAULT_PLATFORMS: MosaicPlatform[] = [
   { label: "Internal tool", icon: "code" },
 ]
 
-const DEFAULT_MODELS = ["Quick scan", "Standard", "Thorough"]
 
 const DEFAULT_FEATURES: MosaicFeature[] = [
   { icon: "check", title: "Confirmed requirements", body: "Every explicit ask the client made, quoted in their own words and ready to approve." },
@@ -138,6 +139,7 @@ const DEFAULT_FEATURES: MosaicFeature[] = [
   { icon: "bolt", title: "Share-ready brief", body: "Review, refine and export a Markdown brief with decisions, questions and deliverables in one place." },
 ]
 
+const DEFAULT_MODELS = ["Quick scan", "Standard", "Thorough"]
 const DEFAULT_PLANS: MosaicPlan[] = [
   { name: "Paste the message", price: 0, blurb: "Drop in the client's email, thread or project notes. BriefReady keeps their exact wording as the source of truth.", features: ["Email, chat or call notes", "Project name in one field", "Nothing reformatted by hand"], cta: "Start with a message" },
   { name: "Review the analysis", price: 0, blurb: "Separate what is confirmed from what is unclear and what was never mentioned.", features: ["Confirmed and unclear asks", "Missing details called out", "Evidence linked to every item"], cta: "See an example brief", featured: true, badge: "Core flow" },
@@ -495,6 +497,7 @@ export default function MosaicPromptTemplate({
   prompts = DEFAULT_PROMPTS,
   platforms = DEFAULT_PLATFORMS,
   models = DEFAULT_MODELS,
+  progress = "Analysing request…",
   features = DEFAULT_FEATURES,
   featuresTitle = "What your brief captures",
   featuresLede = "Confirmed asks, ambiguous wording, missing details and the questions to send your client, all traced back to their message.",
@@ -535,9 +538,8 @@ export default function MosaicPromptTemplate({
   const stopRef = React.useRef<HTMLButtonElement>(null)
   const inputRef = React.useRef(null as HTMLTextAreaElement | null)
   const projectNameRef = React.useRef(null as HTMLInputElement | null)
-  const fileRef = React.useRef(null as HTMLInputElement | null)
-  const modelBtnRef = React.useRef(null as HTMLButtonElement | null)
-  const menuRef = React.useRef(null as HTMLDivElement | null)
+  const modelBtnRef = React.useRef<HTMLButtonElement>(null)
+  const menuRef = React.useRef<HTMLDivElement>(null)
   const priceRefs = React.useRef([] as (HTMLSpanElement | null)[])
   const scrollerRef = React.useRef(null as HTMLElement | Window | null)
   const mixRef = React.useRef({ a: 0, b: 0, ptr: [0.5, 0.5], ptrOn: 0, dirty: true })
@@ -550,10 +552,40 @@ export default function MosaicPromptTemplate({
   const [platform, setPlatform] = React.useState(0)
   const [model, setModel] = React.useState(0)
   const [menuOpen, setMenuOpen] = React.useState(false)
-  const [files, setFiles] = React.useState([] as string[])
+  const [files, setFiles] = React.useState([] as File[])
   const [phase, setPhase] = React.useState("idle" as "idle" | "building" | "done")
   const [built, setBuilt] = React.useState({ name: "", platform: "", prompt: "" })
   const [nudge, setNudge] = React.useState(false)
+  useMenuViewport(menuOpen, modelBtnRef, menuRef, true)
+  React.useEffect(() => {
+    if (!menuOpen) return
+    const first = menuRef.current?.querySelector("[role=menuitemradio]") as HTMLElement | null
+    first?.focus()
+    const down = (e: PointerEvent) => {
+      if (menuRef.current?.contains(e.target as Node) || modelBtnRef.current?.contains(e.target as Node)) return
+      setMenuOpen(false)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuOpen(false)
+        modelBtnRef.current?.focus()
+      }
+    }
+    document.addEventListener("pointerdown", down)
+    document.addEventListener("keydown", key)
+    return () => {
+      document.removeEventListener("pointerdown", down)
+      document.removeEventListener("keydown", key)
+    }
+  }, [menuOpen])
+
+  const menuKeys = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
+    e.preventDefault()
+    const items = Array.from(menuRef.current?.querySelectorAll("[role=menuitemradio]") || []) as HTMLElement[]
+    const at = items.indexOf(document.activeElement as HTMLElement)
+    items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus()
+  }
   const yearly = false
 
   const headWidth = React.useMemo(() => Math.max(...headline.map((l) => layoutPixels(l).width + 1)), [headline])
@@ -629,7 +661,7 @@ export default function MosaicPromptTemplate({
       projectNameRef.current?.focus()
       return
     }
-    if (!text) {
+    if (!text && !files.length) {
       setLocalError("Paste your client message to continue.")
       setNudge(true)
       window.setTimeout(() => setNudge(false), 500)
@@ -672,7 +704,6 @@ export default function MosaicPromptTemplate({
     setPhase("idle")
   }, [error])
 
-  useMenuViewport(menuOpen, modelBtnRef, menuRef, true)
 
   // the card morphs between its three bodies instead of jumping
   useIsoLayoutEffect(() => {
@@ -690,39 +721,6 @@ export default function MosaicPromptTemplate({
       tk.kill()
     }
   }, [phase, reduced])
-
-
-
-  // model menu closes on outside press and Escape
-  React.useEffect(() => {
-    if (!menuOpen) return
-    const first = menuRef.current?.querySelector("[role=menuitemradio]") as HTMLElement | null
-    first?.focus()
-    const down = (e: PointerEvent) => {
-      if (menuRef.current?.contains(e.target as Node) || modelBtnRef.current?.contains(e.target as Node)) return
-      setMenuOpen(false)
-    }
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMenuOpen(false)
-        modelBtnRef.current?.focus()
-      }
-    }
-    document.addEventListener("pointerdown", down)
-    document.addEventListener("keydown", key)
-    return () => {
-      document.removeEventListener("pointerdown", down)
-      document.removeEventListener("keydown", key)
-    }
-  }, [menuOpen])
-
-  const menuKeys = (e: React.KeyboardEvent) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
-    e.preventDefault()
-    const items = Array.from(menuRef.current?.querySelectorAll("[role=menuitemradio]") || []) as HTMLElement[]
-    const at = items.indexOf(document.activeElement as HTMLElement)
-    items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus()
-  }
 
   // the glass sheen follows the pointer
   const sheen = (e: React.PointerEvent<HTMLElement>) => {
@@ -1084,7 +1082,7 @@ export default function MosaicPromptTemplate({
                       placeholder={prompts[0] || "Paste your client message, email, or project notes..."}
                       value={prompt}
                       onChange={(e) => changePrompt(e.target.value)}
-                      aria-invalid={Boolean(localError && projectName.trim() && !prompt.trim())}
+                      aria-invalid={Boolean(localError && projectName.trim() && !prompt.trim() && !files.length)}
                       aria-describedby={localError && projectName.trim() && !prompt.trim() ? ids.input + "-error" : undefined}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e)
@@ -1092,27 +1090,11 @@ export default function MosaicPromptTemplate({
                     />
 
                   </div>
-                  {files.length > 0 && (
-                    <ul className="mpt-files mpt-enter" aria-label="Attached files">
-                      {files.map((f, i) => (
-                        <li key={f + i} className="mpt-file">
-                          <PixelIcon name="clip" />
-                          <span>{f}</span>
-                          <button type="button" aria-label={"Remove " + f} onClick={() => setFiles((fs) => fs.filter((_, j) => j !== i))}>
-                            x
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  <AttachmentList files={files} onChange={setFiles} disabled={pending} />
+                  <AttachmentLimits />
                   <div className="mpt-tools mpt-enter">
                     <div className="mpt-chips" role="radiogroup" aria-label="Project type" style={{
-                      "--segment-count": Math.max(1, Math.min(platforms.length, 4)),
-                      "--segment-count-small": Math.max(1, Math.min(platforms.length, 2)),
-                      "--segment-x": platform % 4,
-                      "--segment-y": Math.floor(platform / 4),
-                      "--segment-x-small": platform % 2,
-                      "--segment-y-small": Math.floor(platform / 2),
+                      "--project-columns": Math.max(1, Math.min(platforms.length, 4)),
                     } as React.CSSProperties}>
                       {platforms.map((p, i) => (
                         <button
@@ -1130,7 +1112,7 @@ export default function MosaicPromptTemplate({
                         </button>
                       ))}
                     </div>
-                    <div className="mpt-right">
+                    <div className="mpt-right" role="group" aria-label="Analysis options and actions">
                       <div className="mpt-toolbar-options">
                       {example && (
                         <button type="button" className="mpt-load" onClick={loadExample} disabled={phase !== "idle"}>
@@ -1177,31 +1159,8 @@ export default function MosaicPromptTemplate({
                       </div>
                       </div>
                       <div className="mpt-toolbar-submit">
-                      <button type="button" className="mpt-attach" aria-label="Attach a reference file" onClick={() => fileRef.current?.click()}>
-                        <svg viewBox="0 0 20 20" aria-hidden="true">
-                          <path
-                            d="M13.5 6.5l-5.8 5.8a1.6 1.6 0 002.3 2.3l6-6a3.2 3.2 0 00-4.5-4.5l-6.2 6.2a4.8 4.8 0 006.8 6.8l5.3-5.3"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.5"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      </button>
-                      <input
-                        ref={fileRef}
-                        type="file"
-                        multiple
-                        accept="image/*,.pdf,.fig,.sketch"
-                        className="mpt-sr"
-                        tabIndex={-1}
-                        onChange={(e) => {
-                          const list = Array.from(e.target.files || []).map((f) => f.name)
-                          if (list.length) setFiles((fs) => fs.concat(list).slice(0, 4))
-                          e.target.value = ""
-                        }}
-                      />
+                        <AttachmentPicker files={files} onChange={setFiles} onError={setLocalError}
+                          disabled={pending} className="mpt-attach" />
                       <button
                         type="submit"
                         className="mpt-send"
@@ -1231,9 +1190,10 @@ export default function MosaicPromptTemplate({
                     <button ref={stopRef} type="button" className="button secondary" onClick={() => { onStop?.(); reset(true) }}>
                       Stop
                     </button>
-                    <button type="button" className="button primary mpt-send" data-progress aria-busy="true" disabled>
-                      Analysing request <StateIcon active inactive={ArrowUpRight} selected={LoaderCircle} />
-                    </button>
+                    <div className="button primary mpt-send" data-progress aria-busy="true"
+                      role="progressbar" aria-label="Analysing client message" aria-valuetext={progress}>
+                      {progress} <StateIcon active inactive={ArrowUpRight} selected={LoaderCircle} />
+                    </div>
                   </div>
                 </div>
               )}

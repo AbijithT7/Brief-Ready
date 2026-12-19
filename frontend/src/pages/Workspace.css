@@ -314,6 +314,7 @@
     width: calc((100% - 8px) / 2);
     height: calc((100% - 8px) / 2);
     transform: translate(calc(100% * var(--workspace-column)), calc(100% * var(--workspace-row)));
+    transition: none;
   }
   .project-workspace .workspace-project-actions { width: 100%; gap: 6px; }
   .project-workspace .workspace-project-actions .button { min-height: 44px; }

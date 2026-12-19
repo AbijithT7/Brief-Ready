@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 
@@ -19,7 +19,8 @@ from ..schemas.analysis import (
     QuestionUpdate,
     ProjectUpdate,
 )
-from ..services import analyses
+from ..services import analyses, definition_of_done, scope_history
+from ..services.attachments import AttachmentError, extract_attachment
 from ..services.markdown import render_markdown
 from ..services.providers import ExtractionError, validate_conversation
 from ..services.rate_limit import client_identifier
@@ -31,6 +32,25 @@ _NOT_FOUND = {404: {"model": ErrorResponse}}
 _EXTRACTION_ERRORS = {code: {"model": ErrorResponse} for code in (502, 503, 504)}
 _RATE_LIMITED = {429: {"model": ErrorResponse}}
 SessionDep = Annotated[Session, Depends(get_session)]
+
+
+@router.post("/attachments/extract")
+def read_attachment(
+    request: Request, response: Response, session: SessionDep,
+    filename: Annotated[str, Query(min_length=1, max_length=255)],
+    content: Annotated[bytes, Body(media_type="application/octet-stream")] = b"",
+):
+    if session.info.get("demo"):
+        raise HTTPException(403, "Sign in with a personal account to extract an attachment.")
+    retry = request.app.state.attachment_rate_limiter.retry_after(session.info["owner"])
+    if retry:
+        raise HTTPException(429, "Please wait before extracting another attachment.", headers={"Retry-After": str(retry)})
+    try:
+        text = extract_attachment(filename, content, request.app.state.settings.max_conversation_length)
+    except AttachmentError as exc:
+        raise HTTPException(422, str(exc)) from None
+    response.headers["Cache-Control"] = "no-store"
+    return {"text": text}
 
 
 # The API contract advertises /analyse. The collection POST is an alias.
@@ -209,4 +229,11 @@ def ask_assistant(analysis_id: UUID, payload: AssistantQuestion, request: Reques
     if retry:
         raise HTTPException(429, "Please wait before asking another question.", headers={"Retry-After": str(retry)})
     analysis = get_analysis(analysis_id, session)
-    return {"answer": answer(analysis, payload.question, request.app.state.settings)}
+    snapshot = scope_history.latest(session, analysis_id)
+    criteria = definition_of_done.list_criteria(session, analysis_id, snapshot.version, None, 20, 0) if snapshot else []
+    proposals = session.scalars(scope_history.submissions(analysis_id)
+                                .order_by(scope_history.ScopeSubmission.submitted_at.desc()).limit(5)).all()
+    return {"answer": answer(
+        analysis, payload.question, request.app.state.settings,
+        snapshot=snapshot, criteria=criteria, proposals=proposals,
+    )}

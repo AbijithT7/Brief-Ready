@@ -52,7 +52,7 @@ function AppRoutes() {
       <Route path="forgot-password" element={<AuthRecovery />} />
       <Route path="reset-password" element={<AuthRecovery reset />} />
       <Route element={<Layout />}>
-        <Route index element={<Landing setDraft={setDraft} />} />
+        <Route index element={<Landing key={owner || 'public'} setDraft={setDraft} />} />
         <Route path="new" element={<ProtectedRoute><NewBrief draft={draft} setDraft={setDraft} /></ProtectedRoute>} />
         <Route path="workspace" element={<ProtectedRoute><WorkspaceHub /></ProtectedRoute>} />
         <Route path="account" element={<ProtectedRoute><AccountSettings /></ProtectedRoute>} />

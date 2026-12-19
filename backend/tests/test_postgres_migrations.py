@@ -314,7 +314,22 @@ def test_postgres_feature_workflow_survives_restart_and_criterion_upgrade(pg_eng
         row = transition(client, criteria, row, "submit").json()
         row = transition(client, criteria, row, "approve").json()
         assert row["status"] == "passed"
+        analysis_path = f"/api/analyses/{data['analysis_id']}"
+        detail = client.get(analysis_path).json()
+        assert any(
+            question["answer"] == answer and question["resolution"] == "resolved"
+            for question in detail["questions"]
+        )
+        markdown_response = client.get(analysis_path + "/export")
+        assert markdown_response.status_code == 200
+        markdown = markdown_response.text
+        assert "## Resolved clarification answers" in markdown
+        assert answer in markdown
+        assert "## Approved scope (Version 2)" in markdown
+        assert "## Definition of Done" in markdown
+        assert "Evidence (1): Gallery test run" in markdown
         saved = {
+            analysis_path: detail,
             simulator: client.get(simulator).json(),
             submission: approval.json(),
             scope + "/versions/1": version_one,
@@ -327,6 +342,9 @@ def test_postgres_feature_workflow_survives_restart_and_criterion_upgrade(pg_eng
             response = restarted.get(path)
             assert response.status_code == 200, response.text
             assert response.json() == expected
+        exported = restarted.get(analysis_path + "/export")
+        assert exported.status_code == 200
+        assert exported.text == markdown
 
     # Simulate the earlier schema in this test's isolated schema only.
     with pg_engine.begin() as conn:

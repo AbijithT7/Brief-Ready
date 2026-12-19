@@ -15,7 +15,7 @@ from app.services.rate_limit import AnalysisRateLimiter
 import uvicorn
 
 
-def extract(source, settings, *, project_type=None, scope_context=None):
+def extract(source, settings, *, project_type=None, scope_context=None, analysis_depth="quick"):
     return GeminiExtraction.model_validate({
         'items': [{'category':'deliverable', 'status':'confirmed', 'evidence_quote':source,
                    'questions':[{'question':'How many projects should the gallery display?', 'decision':'gallery project count', 'impact':'acceptance'}]}],

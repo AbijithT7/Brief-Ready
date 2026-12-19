@@ -29,23 +29,26 @@ _analysis_query = select(Analysis).options(
 def create_analysis(session: Session, request: AnalysisRequest, settings: Settings) -> Analysis:
     owner = session.info.get("owner")
     scoped = _analysis_query.where(Analysis.owner == owner)
-    request_key = hashlib.sha256(
-        ((owner or "") + "\0" + request.project_name.strip() + "\0" + request.source_text.strip()
-         + "\0" + request.project_type).encode()
-    ).hexdigest()
+    key_parts = [owner or "", request.project_name.strip(), request.source_text.strip(), request.project_type]
+    if request.analysis_depth != "quick":
+        key_parts.append(request.analysis_depth)
+    request_key = hashlib.sha256("\0".join(key_parts).encode()).hexdigest()
     existing = session.scalar(
         scoped.where(Analysis.request_key == request_key)
-    ) or session.scalar(
-        scoped.where(
+    )
+    if existing is None and request.analysis_depth == "quick":
+        existing = session.scalar(scoped.where(
+            Analysis.request_key.is_(None),
             Analysis.project_name == request.project_name.strip(),
             Analysis.source_text == request.source_text,
             Analysis.project_type == request.project_type,
-        )
-    )
+        ))
     if existing:
         return get_analysis(session, existing.analysis_id)
     session.rollback()
     context = {"project_type": request.project_type} if request.project_type else {}
+    if request.analysis_depth != "quick":
+        context["analysis_depth"] = request.analysis_depth
     draft = extract_requirements(request.source_text, settings, **context)
     analysis = build_analysis(request, draft)
     analysis.owner = owner

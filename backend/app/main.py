@@ -54,6 +54,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.include_router(health.router, prefix="/api")
     app.state.guide_rate_limiter = AnalysisRateLimiter(20, 60)
+    app.state.attachment_rate_limiter = AnalysisRateLimiter(20, 60)
     app.state.auth_limiter = AnalysisRateLimiter(30, 60)
     app.include_router(auth.router, prefix="/api/auth")
     app.include_router(analyses.router, prefix="/api", dependencies=[Depends(auth.authorize)])

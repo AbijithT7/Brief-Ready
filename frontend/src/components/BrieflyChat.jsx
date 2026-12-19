@@ -206,20 +206,16 @@ export default function BrieflyChat({ variant = 'app' }) {
       else prompts.push('Check for scope gaps or hidden risks')
       if (openQ) prompts.push('Draft a client clarification message')
       else prompts.push('Suggest stronger deliverables')
-      prompts.push('Spot vague wording & delivery risks')
-      return prompts.slice(0, 4)
+      prompts.push('Explain vague wording', 'Explain scope changes', 'Explain Definition of Done')
+      return prompts
     }
     if (pathname === '/new') {
       return [
         'What should I check in this draft before analysing?',
-        'Suggest follow-up questions for this client',
-        'Help me write a clearer project brief',
       ]
     }
     if (pathname === '/workspace' || pathname === '/library') {
       return [
-        'Summarize my saved briefs',
-        'Which project needs clarification first?',
         'Guide me through creating a new brief',
       ]
     }

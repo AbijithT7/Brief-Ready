@@ -1,126 +1,231 @@
 .mpt-root .phase-three-composer {
-  padding: clamp(12px, 2.4vw, 20px);
-  border: 1px solid rgb(169 220 255 / 19%);
+  padding: clamp(14px, 2.5vw, 22px);
+  border: 1px solid var(--line-strong);
   border-radius: 18px;
-  background:
-    radial-gradient(ellipse at 16% 0%, rgb(169 220 255 / 10%), transparent 62%),
-    linear-gradient(170deg, rgb(37 41 50 / 80%), rgb(15 17 22 / 88%));
-  box-shadow: inset 0 1px rgb(255 255 255 / 8%), 0 14px 44px rgb(0 0 0 / 45%);
+  background: #1a1d24;
 }
 
 .phase-three-composer :is(.mpt-project-label, .mpt-request-label) {
-  display: block;
   color: var(--ink-secondary);
   font-size: var(--type-label);
   font-weight: var(--weight-label);
 }
 
 .mpt-root .phase-three-composer .mpt-field {
-  padding: 9px 12px;
+  padding: 10px 12px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-input);
-  background: rgb(8 10 15 / 40%);
+  background: #12151a;
 }
 
 .mpt-root .phase-three-composer .mpt-field:focus-within {
   border-color: var(--focus-ring);
-  box-shadow: 0 0 0 2px rgb(169 220 255 / 20%);
-}
-
-.mpt-root .phase-three-composer .mpt-project-input:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 3px;
-  border-radius: var(--radius-control);
-}
-
-.mpt-root .phase-three-composer .mpt-field:has([aria-invalid="true"]),
-.mpt-root .phase-three-composer .mpt-project-input[aria-invalid="true"] {
-  border-color: var(--button-danger-border);
 }
 
 .mpt-root .phase-three-composer .mpt-input {
-  margin-block-start: 3px;
+  margin-block-start: 5px;
   font-size: var(--type-body);
 }
 
 .mpt-root .phase-three-composer .mpt-tools {
   display: grid;
-  gap: 10px;
-  margin-block-start: 12px;
+  gap: 12px;
+  margin-block-start: 16px;
+  padding-block-start: 14px;
+  border-top: 1px solid rgb(255 255 255 / 8%);
 }
 
-.mpt-root .phase-three-composer .mpt-chips {
-  --segments: var(--segment-count);
-  --selected-column: var(--segment-x);
-  --selected-row: var(--segment-y);
-  --segment-height: 44px;
-  position: relative;
+.mpt-root .phase-three-composer .mpt-chips,
+.composer-panel .type-picker {
+  --segments: var(--project-columns, 4);
   display: grid;
   grid-template-columns: repeat(var(--segments), minmax(0, 1fr));
-  gap: 0;
-  isolation: isolate;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-button);
-  background: rgb(8 10 15 / 36%);
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgb(169 220 255 / 14%);
+  border-radius: 14px;
+  background: #11141a;
 }
 
-.phase-three-composer .mpt-chips::before {
-  position: absolute;
-  z-index: -1;
-  inset: 3px auto auto 3px;
-  width: calc((100% - 6px) / var(--segments));
-  height: var(--segment-height);
-  border: 1px solid rgb(169 220 255 / 32%);
-  border-radius: var(--radius-control);
-  background: rgb(95 178 242 / 15%);
-  content: "";
-  transform: translate(calc(var(--selected-column) * 100%), calc(var(--selected-row) * var(--segment-height)));
-}
-
-.mpt-root .phase-three-composer .mpt-chip {
-  height: var(--segment-height);
+.mpt-root .phase-three-composer .mpt-chip,
+.composer-panel .type-option {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 44px;
+  height: auto;
+  align-items: center;
   justify-content: center;
-  padding: 0 5px;
-  border-radius: var(--radius-control);
+  gap: 7px;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 10px;
   background: transparent;
   box-shadow: none;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  white-space: normal;
+  text-align: center;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 
-.phase-three-composer .mpt-chip .mpt-picon { flex: none; }
-.mpt-root .phase-three-composer .mpt-right { justify-content: space-between; gap: 6px; }
-.mpt-root .phase-three-composer :is(.mpt-load, .mpt-model, .mpt-attach) {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-button);
+.phase-three-composer .mpt-chip .mpt-picon,
+.composer-panel .type-option svg { flex: none; }
+.mpt-root .phase-three-composer .mpt-chip:hover,
+.composer-panel .type-option:hover { background: #242a33; color: var(--ink); }
+.mpt-root .phase-three-composer .mpt-chip[aria-checked="true"],
+.composer-panel .type-option:has(:checked) {
+  border-color: rgb(169 220 255 / 40%);
+  background: #253944;
+  color: #c4e8ff;
+}
+
+.composer-panel .type-option-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.composer-panel .type-option:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.mpt-root .phase-three-composer .mpt-right,
+.composer-panel .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mpt-root .phase-three-composer .mpt-right { gap: 12px; }
+.mpt-root .phase-three-composer .mpt-toolbar-options,
+.mpt-root .phase-three-composer .mpt-toolbar-submit {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.mpt-root .phase-three-composer .mpt-toolbar-submit {
+  flex: none;
+  padding: 4px;
+  border: 1px solid rgb(169 220 255 / 14%);
+  border-radius: 14px;
+  background: rgb(9 12 18 / 54%);
+}
+
+.intake-options, .intake-scan {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mpt-root .phase-three-composer :is(.mpt-load, .mpt-model, .mpt-attach),
+.composer-panel .intake-options .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  height: auto;
+  width: auto;
+  padding-inline: 10px;
+  border-radius: var(--radius-control);
+  font-size: var(--type-label);
+  white-space: nowrap;
+}
+
+.mpt-root .phase-three-composer :is(.mpt-load, .mpt-attach) {
   background: var(--surface-2);
-}
-.mpt-root .phase-three-composer :is(.mpt-load, .mpt-model, .mpt-attach):hover { background: var(--surface-3); }
-.phase-three-composer .mpt-load { display: inline-flex; gap: 6px; }
-.mpt-root .phase-three-composer .mpt-send {
-  min-height: 46px;
-  padding-inline: 14px;
-  box-shadow: 0 4px 18px rgb(169 220 255 / 18%);
-}
-.phase-three-composer .mpt-build-foot { justify-content: flex-end; }
-.phase-three-composer .mpt-send .state-icon { animation: spin 1.2s linear infinite; }
-
-@media (max-width: 540px) {
-  .mpt-root .phase-three-composer .mpt-chips {
-    --segments: var(--segment-count-small);
-    --selected-column: var(--segment-x-small);
-    --selected-row: var(--segment-y-small);
-  }
-  .mpt-root .phase-three-composer .mpt-right { display: grid; gap: 8px; }
-  .phase-three-composer .mpt-toolbar-options { flex-wrap: wrap; }
-  .phase-three-composer .mpt-toolbar-submit { width: 100%; margin-inline-start: 0; }
-  .phase-three-composer .mpt-toolbar-submit .mpt-send { flex: 1; justify-content: center; }
+  color: var(--ink);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .phase-three-composer .mpt-chips::before { transition: transform 180ms ease-out; }
+.mpt-root .phase-three-composer :is(.mpt-load, .mpt-attach):hover { background: var(--surface-3); }
+.mpt-root .phase-three-composer .mpt-model,
+.composer-panel .intake-scan {
+  min-height: 44px;
+  padding-inline: 11px;
+  border: 1px solid rgb(169 220 255 / 12%);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: var(--type-label);
+  white-space: nowrap;
+}
+.mpt-root .phase-three-composer .mpt-model:hover,
+.mpt-root .phase-three-composer .mpt-model[aria-expanded="true"],
+.composer-panel .intake-scan:hover { background: var(--surface-2); color: var(--ink); }
+.mpt-root .phase-three-composer .mpt-send { min-height: 44px; padding-inline: 13px; }
+.composer-panel .composer-cta-group { margin-inline-start: auto; }
+
+.mpt-root .phase-three-composer .intake-attachment-limits,
+.composer-panel .intake-attachment-limits,
+.intake-attachment-limits {
+  margin: 12px auto 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.intake-attachment-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.intake-attachment-list li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline-start: 9px;
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  font-size: var(--type-label);
+}
+.intake-attachment-list li > svg { flex: none; }
+.intake-attachment-list li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.intake-attachment-list button {
+  display: grid;
+  min-width: 40px;
+  min-height: 40px;
+  place-items: center;
+  background: transparent;
+  color: var(--ink-secondary);
+}
+.intake-attachment-list button:hover { color: var(--ink); background: var(--surface-3); }
+
+@media (max-width: 620px) {
+  .mpt-root .phase-three-composer .mpt-chips,
+  .composer-panel .type-picker { --segments: 2; }
+  .mpt-root .phase-three-composer .mpt-right,
+  .composer-panel .form-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .mpt-root .phase-three-composer .mpt-toolbar-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mpt-root .phase-three-composer .mpt-toolbar-options :is(.mpt-load, .mpt-model) { width: 100%; }
+  .phase-three-composer .mpt-toolbar-submit,
+  .composer-panel .composer-cta-group { flex-wrap: wrap; width: 100%; margin-inline: 0; }
+  .mpt-root .phase-three-composer .mpt-toolbar-submit .mpt-send,
+  .composer-panel .analyse-button { flex: 1 1 auto; min-width: 0; justify-content: center; }
+}
+
+@media (max-width: 380px) {
+  .mpt-root .phase-three-composer .mpt-attach,
+  .composer-panel .intake-attachment-picker .button { padding-inline: 8px; font-size: 13px; }
+  .mpt-root .phase-three-composer .mpt-toolbar-submit .mpt-send,
+  .composer-panel .analyse-button { padding-inline: 10px; font-size: 13px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .phase-three-composer .mpt-send .state-icon,
-  .mpt-root .phase-three-composer[data-nudge="true"] { animation: none; }
+  .mpt-root .phase-three-composer .mpt-chip,
+  .composer-panel .type-option { transition: none; }
 }

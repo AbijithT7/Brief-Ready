@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChevronDown, CircleAlert, FolderKanban, Library, LoaderCircle, LogOut, Settings } from 'lucide-react'
+import { ChevronDown, CircleAlert, LoaderCircle, LogOut, Settings } from 'lucide-react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { useMenuViewport } from '../hooks/useMenuViewport'
@@ -124,12 +124,6 @@ export default function AccountMenu({ className = '' }) {
             </div>
           </div>
           <div id={menuId} className="account-menu-items" role="menu" aria-label="Account menu">
-            <NavLink role="menuitem" tabIndex={-1} className="account-item" to="/workspace" onClick={closeAndFocus}>
-              <FolderKanban size={16} aria-hidden="true" />My Workspace
-            </NavLink>
-            <NavLink role="menuitem" tabIndex={-1} className="account-item" to="/library" onClick={closeAndFocus}>
-              <Library size={16} aria-hidden="true" />My Projects
-            </NavLink>
             <NavLink role="menuitem" tabIndex={-1} className="account-item" to="/account" onClick={closeAndFocus}>
               <Settings size={16} aria-hidden="true" />Account Settings
             </NavLink>

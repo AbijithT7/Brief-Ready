@@ -15,6 +15,7 @@ from adaption.types.response import Response
 from ..config import Settings
 from ..schemas.extraction import GeminiExtraction, ScopeExtraction
 from .prompts import (
+    ANALYSIS_DEPTH_INSTRUCTIONS,
     PROJECT_TYPE_INSTRUCTION, SCOPE_INSTRUCTION, SYSTEM_INSTRUCTION, build_extraction_input, build_json_only_instructions,
 )
 from .providers import ExtractionError, provider_http_error, provider_network_error, provider_timeout, validate_conversation
@@ -49,6 +50,7 @@ def _read_extraction(response: Response, schema=GeminiExtraction) -> GeminiExtra
 
 def extract_requirements(
     source: str, settings: Settings, *, scope_context: dict | None = None, project_type: str | None = None,
+    analysis_depth: str = "quick",
 ) -> GeminiExtraction:
     """Extract structured project requirements via the Adaption Responses API."""
     validate_conversation(source, settings)
@@ -56,6 +58,7 @@ def extract_requirements(
     instruction = SYSTEM_INSTRUCTION + (SCOPE_INSTRUCTION if scope_context is not None else "")
     if project_type is not None:
         instruction += PROJECT_TYPE_INSTRUCTION
+    instruction += ANALYSIS_DEPTH_INSTRUCTIONS[analysis_depth]
     return generate_structured(build_extraction_input(source, scope_context, project_type), instruction, schema, settings)
 
 

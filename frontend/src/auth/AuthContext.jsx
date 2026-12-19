@@ -82,7 +82,7 @@ export function AuthProvider({ children }) {
     }
     if (!clearAuth(token)) return false
     restoreRequest.current?.abort()
-    setState(anonymous)
+    setState({ ...anonymous, signedOut: true })
     return true
   }, [])
 

@@ -6,6 +6,13 @@ import { preloadBrieflyPoses } from '../components/BrieflyAvatar'
 
 const BrieflyContext = createContext(null)
 
+const DRAFT_CHECKS = {
+  Website: 'Check which pages and forms are in scope, who supplies content, and what counts as launch-ready.',
+  'Mobile app': 'Check supported platforms, permissions, offline behaviour, and who owns app store submission.',
+  Dashboard: 'Check metric definitions, data owners, refresh frequency, and who needs access.',
+  'Internal tool': 'Check user roles, approval rules, exceptional cases, and which systems provide or receive data.',
+}
+
 function inferPendingMood(question) {
   const lower = question.toLowerCase()
   if (/analy[sz]|scope|gap|risk|missing|unclear|vague|deliverable|requirement|breakdown|summary|summarize/.test(lower)) {
@@ -61,12 +68,14 @@ export function BrieflyProvider({ children }) {
     }
   }, [])
 
+  useEffect(() => () => abortRef.current?.abort(), [owner])
+
   const effectiveAnalysis = pageContext.analysis
   const savedProjectId =
     effectiveAnalysis?.analysis_id && effectiveAnalysis.analysis_id !== EXAMPLE_ID && !mockMode
       ? effectiveAnalysis.analysis_id
       : null
-  const scopeKey = savedProjectId ? `analysis:${savedProjectId}` : effectiveAnalysis?.analysis_id === EXAMPLE_ID ? 'example' : 'workspace'
+  const scopeKey = savedProjectId ? `analysis:${savedProjectId}` : effectiveAnalysis?.analysis_id === EXAMPLE_ID ? 'example' : pageContext.page === 'new' ? 'draft' : 'workspace'
   const messages = useMemo(() => threadsByScope[scopeKey] || [], [threadsByScope, scopeKey])
 
   const flashMood = useCallback((nextMood, note = '', durationMs = 4500) => {
@@ -150,10 +159,13 @@ export function BrieflyProvider({ children }) {
     }))
 
     if (!savedProjectId) {
+      const draft = pageContext.page === 'new' ? pageContext.draft : null
       const guidanceMsg = {
         id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: 'assistant',
-        content: 'Open any saved brief from **Workspace** or **My Projects** and I can inspect its requirements, vague wording, and missing details directly — or select the compass icon above for a quick product tour.',
+        content: draft
+          ? `Before analysing this ${draft.project_type || 'Website'} draft, ${(DRAFT_CHECKS[draft.project_type] || DRAFT_CHECKS.Website).replace(/^Check/, 'check')} Ask the client to confirm any of those details their message leaves open.`
+          : 'Open a saved brief from **Workspace** to ask about its requirements, vague wording, scope changes, or acceptance checks. Choose **Take tour** for a walkthrough.',
         mood: 'speaking',
         followUps: [],
         suggestedClarification: null,
@@ -220,7 +232,7 @@ export function BrieflyProvider({ children }) {
     } finally {
       if (!controller.signal.aborted) setPending(false)
     }
-  }, [isAuthenticated, pending, savedProjectId, scopeKey])
+  }, [isAuthenticated, pageContext.draft, pageContext.page, pending, savedProjectId, scopeKey])
 
   const value = useMemo(() => ({
     open,

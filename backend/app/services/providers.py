@@ -71,11 +71,14 @@ def _extract_once(provider: str, source: str, settings: Settings, **context) -> 
 
 def extract_requirements(
     source: str, settings: Settings, *, scope_context: dict | None = None, project_type: str | None = None,
+    analysis_depth: str = "quick",
 ) -> GeminiExtraction:
     validate_conversation(source, settings)
     context = {} if scope_context is None else {"scope_context": scope_context}
     if project_type is not None:
         context["project_type"] = project_type
+    if analysis_depth != "quick":
+        context["analysis_depth"] = analysis_depth
     return _run(settings, lambda provider, config: _extract_once(provider, source, config, **context))
 
 

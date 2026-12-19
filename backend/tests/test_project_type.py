@@ -91,6 +91,21 @@ def test_same_message_different_project_types_persist_distinctly(client, gemini_
     assert repeated.status_code == 201 and repeated.json()["analysis_id"] == ids["Dashboard"]
 
 
+def test_analysis_depth_changes_real_provider_instruction_and_retry_identity(client, gemini_http):
+    from app.services.prompts import ANALYSIS_DEPTH_INSTRUCTIONS
+
+    _reply(gemini_http)
+    body = {"project_name": "Gallery", "source_text": "Build a gallery."}
+    quick = client.post("/api/analyse", json=body)
+    deep = client.post("/api/analyse", json={**body, "analysis_depth": "thorough"})
+    assert quick.status_code == deep.status_code == 201
+    assert quick.json()["analysis_id"] != deep.json()["analysis_id"]
+    _, instruction = _wire_payload(gemini_http)
+    assert ANALYSIS_DEPTH_INSTRUCTIONS["thorough"] in instruction
+    retry = client.post("/api/analyse", json={**body, "analysis_depth": "thorough"})
+    assert retry.json()["analysis_id"] == deep.json()["analysis_id"]
+
+
 def test_project_type_is_context_not_a_fabricated_requirement(client, gemini_http):
     _reply(gemini_http, source="Build a gallery.")
     response = client.post("/api/analyse", json={

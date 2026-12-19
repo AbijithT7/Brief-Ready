@@ -24,6 +24,7 @@ class AnalysisRequest(BaseModel):
     source_text: NonBlankText
     project_name: Annotated[NonBlankText, Field(max_length=200)]
     project_type: Literal["Website", "Mobile app", "Dashboard", "Internal tool"] = "Website"
+    analysis_depth: Literal["quick", "standard", "thorough"] = "quick"
 
 
 class ItemUpdate(BaseModel):

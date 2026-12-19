@@ -23,13 +23,13 @@ export async function apiFetch(path, options = {}) {
   return response
 }
 
-export async function request(path, { method = 'GET', body, signal, markdown = false } = {}) {
+export async function request(path, { method = 'GET', body, file, signal, markdown = false } = {}) {
   let response
   try {
     response = await apiFetch(path, {
       method, signal,
-      headers: { Accept: markdown ? 'text/markdown, text/plain, application/json' : 'application/json', ...(body && { 'Content-Type': 'application/json' }) },
-      body: body ? JSON.stringify(body) : undefined,
+      headers: { Accept: markdown ? 'text/markdown, text/plain, application/json' : 'application/json', ...(file && { 'Content-Type': 'application/octet-stream' }), ...(body && { 'Content-Type': 'application/json' }) },
+      body: file || (body ? JSON.stringify(body) : undefined),
     })
   } catch (error) {
     if (error.name === 'AbortError') throw error
@@ -68,12 +68,37 @@ function listMockStored() {
     .filter(Boolean)
 }
 
-export async function createAnalysis({ project_name, source_text, project_type }, signal) {
+export async function createAnalysis({ project_name, source_text, project_type, analysis_depth, files = [] }, signal, onProgress) {
   const trimmedName = project_name.trim()
   if (!mockMode) {
     const token = getStoredToken()
+    const sources = source_text.trim() ? [source_text] : []
+    for (const [index, file] of files.entries()) {
+      if (token !== getStoredToken()) throw new DOMException('The session changed.', 'AbortError')
+      onProgress?.(`Reading attachment ${index + 1} of ${files.length}…`)
+      try {
+        const { text } = await request(`/api/attachments/extract?filename=${encodeURIComponent(file.name)}`, {
+          method: 'POST', file, signal,
+        })
+        if (typeof text !== 'string' || !text.trim()) throw new Error('No readable text was returned.')
+        sources.push(`[Attachment ${index + 1}: ${file.name.replace(/[\r\n]/g, ' ')}]\n${text}`)
+      } catch (error) {
+        if (error.name === 'AbortError' || error.status === 401) throw error
+        const failure = new Error(`${file.name}: ${error.status === 413 ? 'The file exceeds the upload size limit.' : error.message}`)
+        failure.status = error.status
+        throw failure
+      }
+    }
+    if (token !== getStoredToken()) throw new DOMException('The session changed.', 'AbortError')
+    onProgress?.('Analysing request…')
+    if (files.length) source_text = sources.join('\n\n')
     const data = await request('/api/analyse', {
-      method: 'POST', body: { project_name: trimmedName, source_text, ...(project_type && { project_type }) }, signal,
+      method: 'POST', signal,
+      body: {
+        project_name: trimmedName, source_text,
+        ...(project_type && { project_type }),
+        ...(analysis_depth && analysis_depth !== 'quick' && { analysis_depth }),
+      },
     })
     if (token !== getStoredToken()) throw new DOMException('The session changed.', 'AbortError')
     if (!data?.analysis_id) throw new Error('The analysis service did not return a brief ID.')

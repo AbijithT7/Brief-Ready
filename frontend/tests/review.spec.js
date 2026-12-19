@@ -57,6 +57,44 @@ test('shared typography and controls stay consistent across page families', asyn
   await page.screenshot({ path: info.outputPath('design-system-dashboard.png'), fullPage: true })
 })
 
+test('intake controls stay aligned, selectable, honest about limits and responsive', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText(/Text PDFs, DOCX and TXT files are supported up to 1 MB/)).toBeVisible()
+
+  const projectTypes = page.getByRole('radiogroup', { name: 'Project type' })
+  await expect(projectTypes.getByRole('radio', { name: 'Website' })).toHaveAttribute('aria-checked', 'true')
+  await projectTypes.getByRole('radio', { name: 'Dashboard' }).click()
+  await expect(projectTypes.getByRole('radio', { name: 'Dashboard' })).toHaveAttribute('aria-checked', 'true')
+
+  const loadExample = page.getByRole('button', { name: 'Load example', exact: true })
+  await loadExample.click()
+  await expect(page.getByLabel('Project name')).toHaveValue('Forma Studio website')
+  await expect(page.getByRole('textbox', { name: 'Client request', exact: true })).toBeFocused()
+
+  await expect(page.locator('.mpt-model')).toHaveText('Quick scan')
+  await page.getByRole('button', { name: 'Attach files' }).click()
+  await expect(page.getByRole('alert')).toContainText('Attachment extraction requires a connected workspace.')
+  await expect(page.getByRole('list', { name: 'Attached files' })).toHaveCount(0)
+
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(page.getByRole('radiogroup', { name: 'Project type' })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    const actions = await page.locator('.mpt-toolbar-submit').boundingBox()
+    const analysis = await page.getByRole('button', { name: 'Analyse request' }).boundingBox()
+    expect(actions).not.toBeNull()
+    expect(analysis).not.toBeNull()
+    expect(analysis.x).toBeGreaterThanOrEqual(actions.x)
+    expect(analysis.x + analysis.width).toBeLessThanOrEqual(actions.x + actions.width)
+  }
+
+  const launcher = page.getByRole('button', { name: 'Open Abira AI assistant' })
+  await launcher.click()
+  await expect(page.getByRole('dialog', { name: 'Abira AI assistant' })).toBeVisible()
+  await page.getByRole('button', { name: 'Dismiss guide' }).click()
+  await expect(page.getByRole('dialog', { name: 'Abira AI assistant' })).toBeHidden()
+})
+
 test('one sticky global header stays consistent across all routes and viewport classes', async ({ page }, info) => {
   const widths = info.project.name === 'desktop' ? [1440, 1024, 768] : [390, 320]
   const routes = [
@@ -98,13 +136,14 @@ test('one sticky global header stays consistent across all routes and viewport c
       if (route === '/library') {
         await expect(header.locator('.global-header-nav a').filter({ hasText: 'Brief Library' })).toHaveClass(/active/)
       }
-      if (route === '/workspace' || route === '/account' || route === '/analyses/unknown') {
+      if (route === '/workspace' || route === '/analyses/unknown') {
         await expect(header.locator('.global-header-nav a').filter({ hasText: 'Workspace' })).toHaveClass(/active/)
       }
       if (route === '/example' || route === `/analyses/${EXAMPLE_ID}`) {
-        await expect(header.locator('.global-header-explore-links a').filter({ hasText: 'Example brief' })).toHaveClass(/active/)
+        await expect(header.locator('.global-header-nav a').filter({ hasText: 'Example brief' })).toHaveClass(/active/)
       }
-      await expect(header.locator('.global-header-explore-links a[href="/new"], .global-header-explore-links a[href="/#outputs"]')).toHaveCount(0)
+      await expect(header.locator('details.global-header-explore')).toHaveCount(0)
+      await expect(header.locator('.global-header-nav a[href="/workspace"]')).toHaveCount(1)
 
       if (screenshotRoutes.has(route)) {
         const slug = route === '/' ? 'landing' : route.slice(1)
